@@ -1,12 +1,11 @@
 import base64
-import hmac
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -315,10 +314,7 @@ def days():
 
 
 @app.post("/webhook/tradingview")
-async def receive(
-    request: Request,
-    x_webhook_secret: str | None = Header(default=None),
-):
+async def receive(request: Request):
     request_id = str(uuid4())
     logger.info("Webhook request received request_id=%s path=%s", request_id, request.url.path)
 
@@ -327,12 +323,6 @@ async def receive(
     except Exception as exc:
         log_safe_error(logger, "Webhook body read", exc, __file__)
         raise HTTPException(status_code=400, detail="Unable to read request body") from None
-
-    if settings.WEBHOOK_SECRET and not hmac.compare_digest(
-        settings.WEBHOOK_SECRET, x_webhook_secret or ""
-    ):
-        logger.warning("Webhook authentication rejected request_id=%s", request_id)
-        raise HTTPException(status_code=401, detail="Invalid webhook secret")
 
     try:
         payload = json.loads(raw_body)
