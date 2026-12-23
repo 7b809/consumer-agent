@@ -94,17 +94,29 @@ def health():
 def dashboard(request:Request,date:str|None=Query(default=None)):
     a,b=collections(); ds=days(); selected=date or (ds[0] if ds else datetime.now(IST).date().isoformat())
     doc=a.find_one({"_id":selected}) or {}; eod=b.find_one({"_id":selected}) or {}
-    return templates.TemplateResponse("dashboard.html",{"request":request,"active":"dashboard","dates":ds,"selected_date":selected,"signal_count":len(doc.get("signals",[])),"event_count":len(doc.get("events",[])),"eod_rows":len(eod.get("rows",[])),"recent_events":list(reversed(doc.get("events",[])[-15:]))})
+    return templates.TemplateResponse(
+        request=request,
+        name="dashboard.html",
+        context={"active":"dashboard","dates":ds,"selected_date":selected,"signal_count":len(doc.get("signals",[])),"event_count":len(doc.get("events",[])),"eod_rows":len(eod.get("rows",[])),"recent_events":list(reversed(doc.get("events",[])[-15:]))}
+    )
 @app.get("/events",response_class=HTMLResponse)
 def event_page(request:Request,date:str|None=None):
     a,_=collections();ds=days();selected=date or (ds[0] if ds else "")
     doc=a.find_one({"_id":selected}) or {}
-    return templates.TemplateResponse("events.html",{"request":request,"active":"events","dates":ds,"selected_date":selected,"events":list(reversed(doc.get("events",[])))})
+    return templates.TemplateResponse(
+        request=request,
+        name="events.html",
+        context={"active":"events","dates":ds,"selected_date":selected,"events":list(reversed(doc.get("events",[])))}
+    )
 @app.get("/analysis",response_class=HTMLResponse)
 def analysis_page(request:Request,date:str|None=None):
     _,b=collections();ds=days();selected=date or (ds[0] if ds else "")
     doc=b.find_one({"_id":selected}) or {}
-    return templates.TemplateResponse("analysis.html",{"request":request,"active":"analysis","dates":ds,"selected_date":selected,"analysis":doc,"rows":doc.get("rows",[])})
+    return templates.TemplateResponse(
+        request=request,
+        name="analysis.html",
+        context={"active":"analysis","dates":ds,"selected_date":selected,"analysis":doc,"rows":doc.get("rows",[])}
+    )
 @app.get("/api/days")
 def api_days():return {"dates":days()}
 @app.get("/api/day/{date}")
