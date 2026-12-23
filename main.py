@@ -42,7 +42,7 @@ def persist(p):
           upsert=True,return_document=ReturnDocument.AFTER)
         logger.info("EOD summary stored date=%s rows=%s",day,len(raw.get("rows",[])))
         return {"date":day,"collection":"eod_analysis","event_type":typ,"rows":len(raw.get("rows",[]))}
-    event={"received_at":now,"webhook_type":typ,"tag_id":tag,"signal_event":p.get("signal_event") or p.get("eventid"),"payload":raw}
+    event={"created_at":now,"last_updated_at":now,"received_at":now,"webhook_type":typ,"tag_id":tag,"signal_event":p.get("signal_event") or p.get("eventid"),"payload":raw}
     daily.update_one({"_id":day},{"$setOnInsert":{"date":day,"created_at":now},"$set":{"last_updated_at":now},"$push":{"events":event}},upsert=True)
     if tag:
         filt={"_id":day,"signals.tag_id":tag}
