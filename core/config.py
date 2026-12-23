@@ -1,0 +1,19 @@
+"""Environment-backed configuration."""
+from functools import lru_cache
+from pathlib import Path
+from dotenv import load_dotenv
+import os
+ROOT=Path(__file__).resolve().parent.parent
+load_dotenv(ROOT/".env")
+class Settings:
+    APP_NAME="Agent C1"
+    APP_HOST=os.getenv("APP_HOST","0.0.0.0")
+    APP_PORT=int(os.getenv("APP_PORT","8000"))
+    MONGO_URL=os.getenv("MONGO_URL","mongodb://localhost:27017/")
+    MONGO_DB_NAME=os.getenv("MONGO_DB_NAME","agent_c1")
+    WEBHOOK_SECRET=os.getenv("WEBHOOK_SECRET","")
+    TEMPLATES=ROOT/"templates"
+    STATIC=ROOT/"static"
+@lru_cache
+def get_settings(): return Settings()
+settings=get_settings()
