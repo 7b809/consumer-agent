@@ -288,13 +288,16 @@ app = FastAPI(
 )
 
 
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception):
-    log_safe_error(logger, "Unhandled request error", exc, __file__)
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Internal server error"},
-    )
+@app.middleware("http")
+async def safe_exception_middleware(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        log_safe_error(logger, "Unhandled request error", exc, __file__)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error"},
+        )
 
 
 app.mount("/static", StaticFiles(directory=str(settings.STATIC)), name="static")
