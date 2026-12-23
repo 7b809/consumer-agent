@@ -1,0 +1,39 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Python
+__pycache__/
+*.py[codz]
+*$py.class
+.venv/
+venv/
+myenv/
+*.egg-info/
+build/
+dist/
+combined_output.txt
+files.txt
+project_structure.txt
+# Runtime output and generated data
+logs*/
+test_logs/
+data/
+meta_data/
+downloads/
+output/
+temp/
+*.pid
+*.log
+*.jsonl
+*.sqlite3
+.pytest_cache/
+.coverage*
+htmlcov/
+
+# Local daily MEGA backup archives and receipts
+backups/
