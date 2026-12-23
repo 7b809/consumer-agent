@@ -51,7 +51,7 @@ class LineCountRotatingHandler(logging.FileHandler):
 
     def emit(self, record):
         try:
-            line_count = self.format(record).count("\\n") + 1
+            line_count = self.format(record).count("\n") + 1
             if self.line_count and self.line_count + line_count > self.maxLines:
                 self.doRollover()
             super().emit(record)
