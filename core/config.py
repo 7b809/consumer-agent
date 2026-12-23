@@ -11,7 +11,6 @@ class Settings:
     APP_PORT=int(os.getenv("APP_PORT","8000"))
     MONGO_URL=os.getenv("MONGO_URL","mongodb://localhost:27017/")
     MONGO_DB_NAME=os.getenv("MONGO_DB_NAME","agent_c1")
-    WEBHOOK_SECRET=os.getenv("WEBHOOK_SECRET","")
     TEMPLATES=ROOT/"templates"
     STATIC=ROOT/"static"
 @lru_cache
