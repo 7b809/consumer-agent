@@ -208,7 +208,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="3.0.1",
+    version="3.1.0",
     lifespan=lifespan,
 )
 
@@ -217,9 +217,9 @@ app = FastAPI(
 async def safe_exception_middleware(request: Request, call_next):
     try:
         response = await call_next(request)
-        if response.status_code >= 500 and not getattr(request.state, "api_failure_recorded", False):
-            record_api_failure(request, RuntimeError("API returned server error"),
-                               "unhandled_server_response", response.status_code)
+        if response.status_code >= 400 and not getattr(request.state, "api_failure_recorded", False):
+            record_api_failure(request, RuntimeError("API returned error response"),
+                               "error_http_response", response.status_code)
         return response
     except Exception as exc:
         record_api_failure(request, exc, "unhandled_request_exception", 500)
@@ -269,12 +269,12 @@ async def receive_tradingview_webhook(request: Request):
             ) from None
 
         logger.warning(
-            "Invalid JSON webhook appended request_id=%s",
+            "Invalid JSON webhook recorded request_id=%s",
             saved["request_id"],
         )
         raise HTTPException(
             status_code=400,
-            detail="Invalid JSON; request was preserved when raw storage is enabled",
+            detail="Invalid JSON; parse failure was recorded",
         ) from None
 
     try:
