@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pymongo import MongoClient, ReturnDocument
+from pymongo import DESCENDING, MongoClient
 
 from core.config import settings
 from core.logger import get_logger, log_safe_error
@@ -32,248 +32,91 @@ def db():
     return client[settings.MONGO_DB_NAME]
 
 
-def collections():
+def webhook_collection():
+    return db()["tradingview_webhooks"]
+
+
+def connect_database():
     database = db()
-    return (
-        database["webhook_events"],
-        database["eod_analysis"],
-        database["unprocessed_webhooks"],
+    database["tradingview_webhooks"].create_index(
+        [("received_date", DESCENDING), ("received_at", DESCENDING)],
+        name="received_date_received_at",
     )
+    logger.info("Webhook collection and dashboard index ready")
 
 
-def current_trading_date():
-    return datetime.now(IST).date().isoformat()
+def current_ist():
+    return datetime.now(IST)
 
 
-def trading_date(payload):
-    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
-    value = meta.get("date") or str(meta.get("datetime_ist", "")).split(" ")[0]
-    return (
-        datetime.strptime(str(value)[:10], "%Y-%m-%d").date().isoformat()
-        if value
-        else current_trading_date()
-    )
-
-
-def webhook_type(payload):
-    return str(
-        payload.get("webhook_type")
-        or ("exit_webhook" if payload.get("exit") else "unknown")
-    ).lower()
-
-
-def tag_id(payload):
-    return payload.get("tag_id") or payload.get("tagid") or payload.get("tagId")
-
-
-def persist(payload):
+def payload_metadata(payload):
+    """Extract display metadata only; the original payload is stored unchanged."""
     if not isinstance(payload, dict):
-        raise ValueError("JSON object required")
+        return {}
 
-    event_type = webhook_type(payload)
-    day = trading_date(payload)
-    tag = tag_id(payload)
-    now = datetime.now(timezone.utc)
-    raw = payload
-    daily, eod, _ = collections()
-
-    if event_type == "eod_table_summary":
-        eod.find_one_and_update(
-            {"_id": day},
-            {
-                "$setOnInsert": {"created_at": now},
-                "$set": {
-                    "date": day,
-                    "last_updated_at": now,
-                    "webhook_type": event_type,
-                    "payload": raw,
-                    "rows": raw.get("rows", []),
-                    "total_rows": (raw.get("meta") or {}).get(
-                        "total_rows", len(raw.get("rows", []))
-                    ),
-                    "eligible_rows": (raw.get("meta") or {}).get("eligible_rows"),
-                    "targets_met": (raw.get("meta") or {}).get("targets_met"),
-                },
-            },
-            upsert=True,
-            return_document=ReturnDocument.AFTER,
-        )
-        logger.info(
-            "EOD summary stored date=%s rows=%s",
-            day,
-            len(raw.get("rows", [])),
-        )
-        return {
-            "date": day,
-            "collection": "eod_analysis",
-            "event_type": event_type,
-            "rows": len(raw.get("rows", [])),
-        }
-
-    event = {
-        "created_at": now,
-        "last_updated_at": now,
-        "received_at": now,
-        "webhook_type": event_type,
-        "tag_id": tag,
-        "signal_event": payload.get("signal_event") or payload.get("eventid"),
-        "payload": raw,
+    rows = payload.get("rows")
+    return {
+        "source": payload.get("source"),
+        "symbol": payload.get("symbol"),
+        "timeframe": payload.get("timeframe"),
+        "session_ymd": payload.get("session_ymd"),
+        "row_count": payload.get("row_count"),
+        "rows_received": len(rows) if isinstance(rows, list) else None,
     }
-    daily.update_one(
-        {"_id": day},
-        {
-            "$setOnInsert": {"date": day, "created_at": now},
-            "$set": {"last_updated_at": now},
-            "$push": {"events": event},
-        },
-        upsert=True,
-    )
 
-    if tag:
-        signal_filter = {"_id": day, "signals.tag_id": tag}
-        if event_type == "supertrend_webhook":
-            found = daily.find_one(signal_filter, {"_id": 1})
-            if found:
-                daily.update_one(
-                    signal_filter,
-                    {
-                        "$set": {
-                            "signals.$.supertrend": raw,
-                            "signals.$.last_event_type": event_type,
-                            "signals.$.last_updated_at": now,
-                        }
-                    },
-                )
-            else:
-                daily.update_one(
-                    {"_id": day},
-                    {
-                        "$push": {
-                            "signals": {
-                                "tag_id": tag,
-                                "signal_event": payload.get("signal_event"),
-                                "created_at": now,
-                                "last_updated_at": now,
-                                "supertrend": raw,
-                                "last_event_type": event_type,
-                            }
-                        }
-                    },
-                )
-        else:
-            fields = {
-                "signals.$.last_payload": raw,
-                "signals.$.last_event_type": event_type,
-                "signals.$.last_updated_at": now,
-            }
-            if event_type == "xm_levels_webhook":
-                fields["signals.$.xm_levels"] = raw
-            if payload.get("exit") is True or event_type == "exit_webhook":
-                fields["signals.$.exit"] = raw
 
-            result = daily.update_one(signal_filter, {"$set": fields})
-            if result.matched_count == 0:
-                orphan = {
-                    "tag_id": tag,
-                    "created_at": now,
-                    "last_updated_at": now,
-                    "last_event_type": event_type,
-                    "last_payload": raw,
-                    "orphan": True,
-                }
-                if event_type == "xm_levels_webhook":
-                    orphan["xm_levels"] = raw
-                if payload.get("exit") is True or event_type == "exit_webhook":
-                    orphan["exit"] = raw
-                daily.update_one({"_id": day}, {"$push": {"signals": orphan}})
+def save_webhook_request(request, raw_body, payload=None, parse_error=None):
+    """Persist one complete HTTP request as one MongoDB document."""
+    received_ist = current_ist()
+    received_utc = received_ist.astimezone(timezone.utc)
+    request_id = str(uuid4())
 
+    document = {
+        "request_id": request_id,
+        "received_at": received_utc,
+        "received_at_ist": received_ist.isoformat(),
+        "received_date": received_ist.date().isoformat(),
+        "http_method": request.method,
+        "request_path": request.url.path,
+        "content_type": request.headers.get("content-type"),
+        "payload": payload,
+        "payload_metadata": payload_metadata(payload),
+        "parse_status": "invalid_json" if parse_error else "valid_json",
+    }
+
+    if parse_error:
+        document["parse_error_type"] = type(parse_error).__name__
+        document["raw_body"] = raw_body.decode("utf-8", errors="replace")
+        document["raw_body_base64"] = base64.b64encode(raw_body).decode("ascii")
+
+    result = webhook_collection().insert_one(document)
     logger.info(
-        "Webhook processed collection=webhook_events type=%s date=%s tag=%s",
-        event_type,
-        day,
-        tag or "-",
+        "Webhook payload stored request_id=%s mongo_id=%s date=%s parse_status=%s",
+        request_id,
+        str(result.inserted_id),
+        document["received_date"],
+        document["parse_status"],
     )
     return {
-        "date": day,
-        "collection": "webhook_events",
-        "event_type": event_type,
-        "tag_id": tag,
-        "stored": True,
-    }
-
-
-def save_unprocessed_request(
-    *,
-    raw_body,
-    payload,
-    request,
-    failure_code,
-    failure_stage,
-    exception=None,
-):
-    """Append a failed authenticated request to one daily fallback document."""
-    supplied_date = None
-    if isinstance(payload, dict):
-        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
-        supplied_date = meta.get("date") or str(meta.get("datetime_ist", "")).split(" ")[0]
-
-    try:
-        day = trading_date(payload) if isinstance(payload, dict) else current_trading_date()
-    except (TypeError, ValueError, OverflowError):
-        day = current_trading_date()
-
-    now = datetime.now(timezone.utc)
-    request_id = str(uuid4())
-    try:
-        raw_text = raw_body.decode("utf-8")
-    except UnicodeDecodeError:
-        raw_text = None
-
-    record = {
         "request_id": request_id,
-        "received_at": now,
-        "method": request.method,
-        "path": request.url.path,
-        "content_type": request.headers.get("content-type"),
-        "payload": payload if isinstance(payload, (dict, list)) else None,
-        "raw_body": raw_text,
-        "raw_body_base64": base64.b64encode(raw_body).decode("ascii"),
-        "failure_code": failure_code,
-        "failure_stage": failure_stage,
-        "exception_type": type(exception).__name__ if exception else None,
-        "supplied_trading_date": str(supplied_date) if supplied_date else None,
+        "document_id": str(result.inserted_id),
+        "received_date": document["received_date"],
+        "parse_status": document["parse_status"],
     }
-
-    _, _, fallback = collections()
-    fallback.update_one(
-        {"_id": day},
-        {
-            "$setOnInsert": {"date": day, "created_at": now},
-            "$set": {"last_updated_at": now},
-            "$push": {"requests": record},
-        },
-        upsert=True,
-    )
-    logger.warning(
-        "Unprocessed request preserved collection=unprocessed_webhooks date=%s request_id=%s code=%s stage=%s",
-        day,
-        request_id,
-        failure_code,
-        failure_stage,
-    )
-    return {"date": day, "request_id": request_id, "collection": "unprocessed_webhooks"}
 
 
 @asynccontextmanager
 async def lifespan(app):
     logger.info("Agent C1 startup initiated")
     try:
-        db()
+        connect_database()
     except Exception as exc:
         log_safe_error(logger, "Application startup database connection", exc, __file__)
         raise RuntimeError("Agent C1 startup failed: database unavailable") from None
+
     logger.info("Agent C1 started")
     yield
+
     if client:
         client.close()
         logger.info("MongoDB connection closed")
@@ -281,8 +124,8 @@ async def lifespan(app):
 
 
 app = FastAPI(
-    title="Agent C1 Webhook Collector",
-    version="1.1.0",
+    title="Agent C1 TradingView Payload Collector",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -303,134 +146,68 @@ app.mount("/static", StaticFiles(directory=str(settings.STATIC)), name="static")
 templates = Jinja2Templates(directory=str(settings.TEMPLATES))
 
 
-def days():
-    daily, eod, fallback = collections()
-    all_days = (
-        daily.distinct("_id")
-        + eod.distinct("_id")
-        + fallback.distinct("_id")
-    )
-    return sorted(set(all_days), reverse=True)
-
-
 @app.post("/webhook/tradingview")
-async def receive(request: Request):
+async def receive_tradingview_webhook(request: Request):
     request_id = str(uuid4())
-    logger.info("Webhook request received request_id=%s path=%s", request_id, request.url.path)
+    logger.info(
+        "TradingView webhook received request_id=%s path=%s",
+        request_id,
+        request.url.path,
+    )
 
     try:
         raw_body = await request.body()
     except Exception as exc:
-        log_safe_error(logger, "Webhook body read", exc, __file__)
-        raise HTTPException(status_code=400, detail="Unable to read request body") from None
+        log_safe_error(logger, "TradingView request body read", exc, __file__)
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read request body",
+        ) from None
 
     try:
         payload = json.loads(raw_body)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as parse_exc:
         try:
-            saved = save_unprocessed_request(
-                raw_body=raw_body,
-                payload=None,
+            saved = save_webhook_request(
                 request=request,
-                failure_code="invalid_json",
-                failure_stage="request_parsing",
-                exception=exc,
-            )
-        except Exception as fallback_exc:
-            log_safe_error(logger, "Fallback persistence after invalid JSON", fallback_exc, __file__)
-            raise HTTPException(
-                status_code=503,
-                detail="Invalid request; fallback storage unavailable",
-            ) from None
-        logger.warning(
-            "Webhook rejected and preserved request_id=%s fallback_id=%s",
-            request_id,
-            saved["request_id"],
-        )
-        raise HTTPException(status_code=400, detail="Invalid JSON; request preserved")
-
-    if not isinstance(payload, dict):
-        try:
-            saved = save_unprocessed_request(
                 raw_body=raw_body,
-                payload=payload,
-                request=request,
-                failure_code="invalid_payload_type",
-                failure_stage="request_validation",
+                parse_error=parse_exc,
             )
         except Exception as exc:
-            log_safe_error(logger, "Fallback persistence for invalid payload", exc, __file__)
+            log_safe_error(logger, "Invalid webhook request persistence", exc, __file__)
             raise HTTPException(
                 status_code=503,
-                detail="Invalid request; fallback storage unavailable",
+                detail="Webhook storage unavailable",
             ) from None
-        logger.warning(
-            "Webhook rejected and preserved request_id=%s fallback_id=%s",
-            request_id,
-            saved["request_id"],
-        )
-        raise HTTPException(status_code=400, detail="JSON body must be an object; request preserved")
 
-    try:
-        result = persist(payload)
-        logger.info(
-            "Webhook request completed request_id=%s type=%s date=%s",
-            request_id,
-            result.get("event_type"),
-            result.get("date"),
-        )
-        return {"status": "success", **result}
-    except (ValueError, TypeError) as exc:
-        try:
-            saved = save_unprocessed_request(
-                raw_body=raw_body,
-                payload=payload,
-                request=request,
-                failure_code="payload_processing_failed",
-                failure_stage="payload_validation",
-                exception=exc,
-            )
-        except Exception as fallback_exc:
-            log_safe_error(logger, "Fallback persistence after validation failure", fallback_exc, __file__)
-            raise HTTPException(
-                status_code=503,
-                detail="Request processing failed; fallback storage unavailable",
-            ) from None
         logger.warning(
-            "Webhook processing failed and request preserved request_id=%s fallback_id=%s",
-            request_id,
+            "Invalid JSON webhook preserved request_id=%s",
             saved["request_id"],
         )
         raise HTTPException(
             status_code=400,
-            detail="Request processing failed; original request preserved",
+            detail="Invalid JSON; original request body was preserved",
         ) from None
-    except Exception as exc:
-        log_safe_error(logger, "Webhook processing", exc, __file__)
-        try:
-            saved = save_unprocessed_request(
-                raw_body=raw_body,
-                payload=payload,
-                request=request,
-                failure_code="processing_failed",
-                failure_stage="database_or_processing",
-                exception=exc,
-            )
-        except Exception as fallback_exc:
-            log_safe_error(logger, "Fallback persistence after processing failure", fallback_exc, __file__)
-            raise HTTPException(
-                status_code=503,
-                detail="Request processing failed; fallback storage unavailable",
-            ) from None
-        logger.warning(
-            "Webhook processing failed and request preserved request_id=%s fallback_id=%s",
-            request_id,
-            saved["request_id"],
+
+    try:
+        saved = save_webhook_request(
+            request=request,
+            raw_body=raw_body,
+            payload=payload,
         )
+    except Exception as exc:
+        log_safe_error(logger, "TradingView webhook persistence", exc, __file__)
+        logger.error("Webhook persistence failed request_id=%s", request_id)
         raise HTTPException(
-            status_code=500,
-            detail="Request processing failed; original request preserved",
+            status_code=503,
+            detail="Webhook storage unavailable; request was not confirmed",
         ) from None
+
+    return {
+        "status": "success",
+        "message": "Webhook payload stored",
+        **saved,
+    }
 
 
 @app.get("/health")
@@ -438,11 +215,11 @@ def health():
     logger.info("Health check requested")
     try:
         db().command("ping")
-        logger.info("Health check successful")
         return {
             "status": "healthy",
             "mongodb": "connected",
             "database": settings.MONGO_DB_NAME,
+            "collection": "tradingview_webhooks",
         }
     except Exception as exc:
         log_safe_error(logger, "Health check", exc, __file__)
@@ -450,92 +227,47 @@ def health():
 
 
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request, date: str | None = Query(default=None)):
-    daily, eod, _ = collections()
-    available_dates = days()
-    selected = date or (
-        available_dates[0] if available_dates else current_trading_date()
+def dashboard(
+    request: Request,
+    date: str | None = Query(default=None),
+):
+    collection = webhook_collection()
+    available_dates = sorted(
+        collection.distinct("received_date"),
+        reverse=True,
     )
-    daily_doc = daily.find_one({"_id": selected}) or {}
-    eod_doc = eod.find_one({"_id": selected}) or {}
-    logger.info("Dashboard viewed date=%s", selected)
+    selected_date = date or (
+        available_dates[0] if available_dates else current_ist().date().isoformat()
+    )
+
+    try:
+        datetime.strptime(selected_date, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date format") from None
+
+    webhooks = list(
+        collection.find({"received_date": selected_date}).sort("received_at", DESCENDING)
+    )
+    total_rows = sum(
+        item.get("payload_metadata", {}).get("rows_received") or 0
+        for item in webhooks
+    )
+
+    logger.info(
+        "Webhook dashboard viewed date=%s webhook_count=%s",
+        selected_date,
+        len(webhooks),
+    )
+
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
         context={
             "active": "dashboard",
             "dates": available_dates,
-            "selected_date": selected,
-            "signal_count": len(daily_doc.get("signals", [])),
-            "event_count": len(daily_doc.get("events", [])),
-            "eod_rows": len(eod_doc.get("rows", [])),
-            "recent_events": list(reversed(daily_doc.get("events", [])[-15:])),
+            "selected_date": selected_date,
+            "webhooks": webhooks,
+            "webhook_count": len(webhooks),
+            "total_rows": total_rows,
         },
     )
-
-
-@app.get("/events", response_class=HTMLResponse)
-def event_page(request: Request, date: str | None = None):
-    daily, _, _ = collections()
-    available_dates = days()
-    selected = date or (available_dates[0] if available_dates else "")
-    daily_doc = daily.find_one({"_id": selected}) or {}
-    logger.info("Event history viewed date=%s", selected)
-    return templates.TemplateResponse(
-        request=request,
-        name="events.html",
-        context={
-            "active": "events",
-            "dates": available_dates,
-            "selected_date": selected,
-            "events": list(reversed(daily_doc.get("events", []))),
-        },
-    )
-
-
-@app.get("/analysis", response_class=HTMLResponse)
-def analysis_page(request: Request, date: str | None = None):
-    _, eod, _ = collections()
-    available_dates = days()
-    selected = date or (available_dates[0] if available_dates else "")
-    analysis = eod.find_one({"_id": selected}) or {}
-    logger.info("EOD analysis viewed date=%s", selected)
-    return templates.TemplateResponse(
-        request=request,
-        name="analysis.html",
-        context={
-            "active": "analysis",
-            "dates": available_dates,
-            "selected_date": selected,
-            "analysis": analysis,
-            "rows": analysis.get("rows", []),
-        },
-    )
-
-
-@app.get("/api/days")
-def api_days():
-    logger.info("Trading dates API requested")
-    return {"dates": days()}
-
-
-@app.get("/api/day/{date}")
-def api_day(date: str):
-    daily, eod, fallback = collections()
-    logger.info("Daily data API requested date=%s", date)
-    return {
-        "date": date,
-        "webhook_events": daily.find_one({"_id": date}, {"_id": 0}) or {},
-        "eod_analysis": eod.find_one({"_id": date}, {"_id": 0}) or {},
-        "unprocessed_webhooks": fallback.find_one({"_id": date}, {"_id": 0}) or {},
-    }
-
-
-@app.get("/api/unprocessed/{date}")
-def api_unprocessed(date: str):
-    _, _, fallback = collections()
-    logger.info("Unprocessed webhook API requested date=%s", date)
-    return fallback.find_one({"_id": date}, {"_id": 0}) or {
-        "date": date,
-        "requests": [],
-    }
