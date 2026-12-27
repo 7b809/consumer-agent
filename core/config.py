@@ -22,8 +22,8 @@ class Settings:
     MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017/")
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "agent_c1")
 
-    # When true, each full incoming request is appended to the date's
-    # raw_requests array. When false, only daily counters/metadata are stored.
+    # When true, each parsed payload and its request metadata are appended to
+    # the date's raw_requests array. The original HTTP body is never persisted.
     SAVE_RAW_WEBHOOK_DATA = env_bool("SAVE_RAW_WEBHOOK_DATA", True)
 
     TEMPLATES = ROOT / "templates"
