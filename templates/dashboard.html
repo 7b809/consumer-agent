@@ -101,7 +101,7 @@
     <details>
       <summary class="small fw-semibold">View complete flattened signal record</summary>
       {% if item.parse_status == 'valid_json' %}
-      <pre class="payload mt-3 mb-0">{{ item | tojson(indent=2) }}</pre>
+      <pre class="payload mt-3 mb-0">{{ item.dashboard_json }}</pre>
       {% else %}
       <div class="small text-warning mt-2">This request did not contain a valid single signal row; see the daily API error collection.</div>
       {% endif %}
