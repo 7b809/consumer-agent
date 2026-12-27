@@ -110,11 +110,43 @@ def update_daily_request_counters(received_date, received_utc, received_ist, inc
     )
 
 
-def save_webhook_request(request, payload, row, request_id):
-    """Append exactly one flattened signal row to the daily date document."""
+def normalize_webhook_payload(payload):
+    """Return (metadata, row, payload_format) for supported webhook contracts."""
+    if not isinstance(payload, dict):
+        raise ValueError("Webhook JSON must be an object")
+
+    # Current Pine contract: {"metadata": {...}, "row": {...}}.
+    if "metadata" in payload or "row" in payload:
+        metadata = payload.get("metadata")
+        row = payload.get("row")
+        if not isinstance(metadata, dict):
+            raise ValueError("Webhook metadata must be a JSON object")
+        if not isinstance(row, dict):
+            raise ValueError("Webhook row must be a JSON object")
+        return metadata, row, "metadata_row_v1"
+
+    # Backward compatibility: {"source": ..., "rows": [{...}]}.
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        raise ValueError("Webhook must contain metadata+row or a rows array")
+    if len(rows) != 1:
+        raise ValueError("Exactly one signal row is required per webhook request")
+    if not isinstance(rows[0], dict):
+        raise ValueError("The single signal row must be a JSON object")
+
+    legacy_metadata = {
+        key: value for key, value in payload.items()
+        if key != "rows"
+    }
+    return legacy_metadata, rows[0], "legacy_rows_v1"
+
+
+def save_webhook_request(request, metadata, row, payload_format, request_id):
+    """Append one flattened signal row while preserving nulls and dynamic keys."""
     received_ist = current_ist()
     received_utc = received_ist.astimezone(timezone.utc)
     received_date = received_ist.date().isoformat()
+
     request_entry = {
         "request_id": request_id,
         "received_at": received_utc,
@@ -123,13 +155,13 @@ def save_webhook_request(request, payload, row, request_id):
         "request_path": request.url.path,
         "content_type": request.headers.get("content-type"),
         "parse_status": "valid_json",
-        "source": payload.get("source"),
-        "symbol": payload.get("symbol"),
-        "timeframe": payload.get("timeframe"),
-        "session_ymd": payload.get("session_ymd"),
-        "declared_row_count": payload.get("row_count"),
+        "payload_format": payload_format,
     }
+    # Metadata is merged first so row fields take precedence on key collisions.
+    # dict.update preserves explicit JSON null values and arbitrary date-suffixed keys.
+    request_entry.update(metadata)
     request_entry.update(row)
+
     update = {
         "$setOnInsert": {"received_date": received_date, "created_at": received_utc},
         "$set": {
@@ -141,15 +173,26 @@ def save_webhook_request(request, payload, row, request_id):
     }
     if settings.SAVE_RAW_WEBHOOK_DATA:
         update["$push"] = {"raw_requests": request_entry}
+
     daily_webhook_collection().update_one({"_id": received_date}, update, upsert=True)
-    logger.info("Single signal row appended request_id=%s date=%s row_id=%s raw_saved=%s",
-                request_id, received_date, row.get("row_id"), settings.SAVE_RAW_WEBHOOK_DATA)
+    logger.info(
+        "Webhook row appended request_id=%s date=%s format=%s row_index=%s "
+        "calc_strike=%s pair=%s raw_saved=%s",
+        request_id,
+        received_date,
+        payload_format,
+        row.get("index", row.get("row_id")),
+        row.get("calc_strike"),
+        row.get("pair"),
+        settings.SAVE_RAW_WEBHOOK_DATA,
+    )
     return {
         "request_id": request_id,
         "document_id": received_date,
         "received_date": received_date,
         "stored_rows": 1 if settings.SAVE_RAW_WEBHOOK_DATA else 0,
         "raw_payload_saved": settings.SAVE_RAW_WEBHOOK_DATA,
+        "payload_format": payload_format,
     }
 
 @asynccontextmanager
@@ -172,7 +215,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="3.3.0",
+    version="3.4.0",
     lifespan=lifespan,
 )
 
@@ -237,21 +280,24 @@ async def receive_tradingview_webhook(request: Request):
             detail="Invalid JSON; parse failure was recorded",
         ) from None
 
-    if not isinstance(payload, dict):
-        validation_error = ValueError("Webhook JSON must be an object")
-        validation_stage = "validate_payload_object"
-    elif not isinstance(payload.get("rows"), list):
-        validation_error = ValueError("Webhook must contain a rows array")
-        validation_stage = "validate_rows_array"
-    elif len(payload["rows"]) != 1:
-        validation_error = ValueError("Exactly one signal row is required per webhook request")
-        validation_stage = "validate_single_row"
-    elif not isinstance(payload["rows"][0], dict):
-        validation_error = ValueError("The single signal row must be a JSON object")
-        validation_stage = "validate_row_object"
-    else:
+    metadata = None
+    row = None
+    payload_format = None
+    try:
+        metadata, row, payload_format = normalize_webhook_payload(payload)
         validation_error = None
         validation_stage = None
+    except ValueError as exc:
+        validation_error = exc
+        error_text = str(exc).lower()
+        if "metadata" in error_text:
+            validation_stage = "validate_metadata_object"
+        elif "row" in error_text:
+            validation_stage = "validate_row_object"
+        elif "rows" in error_text or "exactly one" in error_text:
+            validation_stage = "validate_legacy_rows"
+        else:
+            validation_stage = "validate_payload_object"
 
     if validation_error is not None:
         record_api_failure(request, validation_error, validation_stage, 422, request_id)
@@ -268,13 +314,14 @@ async def receive_tradingview_webhook(request: Request):
             log_safe_error(logger, "Invalid row counter persistence", exc, __file__)
             raise HTTPException(status_code=503, detail="Webhook storage unavailable") from None
         logger.warning("Webhook rejected request_id=%s stage=%s", request_id, validation_stage)
-        raise HTTPException(status_code=422, detail="Exactly one signal row is required in rows")
+        raise HTTPException(status_code=422, detail=str(validation_error))
 
     try:
         saved = save_webhook_request(
             request=request,
-            payload=payload,
-            row=payload["rows"][0],
+            metadata=metadata,
+            row=row,
+            payload_format=payload_format,
             request_id=request_id,
         )
     except Exception as exc:
