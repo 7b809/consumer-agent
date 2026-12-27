@@ -17,9 +17,9 @@ https://YOUR-RAILWAY-DOMAIN/webhook/tradingview
 
 ## Daily append storage
 
-Database: `agent_c1`
+Database: configured by `MONGO_DB_NAME` (default: `agent_c1`).
 
-Collection: `tradingview_webhook_daily`
+Collection: configured by `MONGO_WEBHOOK_COLLECTION` (default: `tradingview_webhook_daily`).
 
 The document `_id` is the received date in IST format (`YYYY-MM-DD`). Every webhook received on that date updates the same document using an atomic MongoDB append:
 
@@ -46,7 +46,7 @@ Restart/redeploy the service after changing the environment variable.
 
 ## Daily API exception tracking
 
-Collection: `api_processing_errors_daily`
+Collection: configured by `MONGO_API_ERRORS_COLLECTION` (default: `api_processing_errors_daily`).
 
 Each IST date has one document. API exceptions and server-side failures are appended to its `errors` array, with a failure count, UTC/IST timestamps, HTTP method/path, processing stage, status code, exception type, and request ID when available. Exception messages, credentials, and request bodies are deliberately excluded. Failure-record persistence is best-effort so it does not mask the original API failure.
 
@@ -61,6 +61,8 @@ Required:
 
 - `MONGO_URL`
 - `MONGO_DB_NAME` (defaults to `agent_c1`)
+- `MONGO_WEBHOOK_COLLECTION` (defaults to `tradingview_webhook_daily`)
+- `MONGO_API_ERRORS_COLLECTION` (defaults to `api_processing_errors_daily`)
 - `SAVE_RAW_WEBHOOK_DATA` (defaults to `true`)
 
 ## Run
@@ -73,3 +75,8 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 ## Existing per-request records
 
 Previously stored documents in the legacy `tradingview_webhooks` collection are left untouched. New requests are written to `tradingview_webhook_daily`; no historical data is automatically deleted or rewritten.
+
+
+### MongoDB collection configuration
+
+Set `MONGO_WEBHOOK_COLLECTION` and `MONGO_API_ERRORS_COLLECTION` in your deployment environment (Railway Variables) to choose the daily webhook and API error collections. The application reads these values from environment variables at startup; no collection names need to be edited in Python source. The `.env.example` file lists the supported variable names and defaults.
