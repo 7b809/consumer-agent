@@ -5,7 +5,7 @@
   <div>
     <div class="eyebrow">TRADINGVIEW INGESTION</div>
     <h1 class="page-title">Webhook payloads</h1>
-    <p class="text-secondary mb-0">Every received request, stored separately with its complete JSON payload.</p>
+    <p class="text-secondary mb-0">One MongoDB document per received date; each request is appended to that date's document.</p>
   </div>
   <form class="d-flex gap-2 align-items-center">
     <label class="small text-secondary" for="date">Received date</label>
@@ -18,18 +18,25 @@
 </div>
 
 <div class="row g-3 mb-4">
-  <div class="col-12 col-md-6">
+  <div class="col-12 col-md-4">
     <div class="metric">
       <div class="metric-label">Webhook requests</div>
       <div class="metric-value">{{ webhook_count }}</div>
-      <div class="metric-sub">One MongoDB document per request</div>
+      <div class="metric-sub">Appended to this date's document</div>
     </div>
   </div>
-  <div class="col-12 col-md-6">
+  <div class="col-12 col-md-4">
     <div class="metric">
       <div class="metric-label">Signal rows received</div>
       <div class="metric-value">{{ total_rows }}</div>
-      <div class="metric-sub">Total rows across all payloads for this date</div>
+      <div class="metric-sub">Total rows across all valid requests</div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="metric">
+      <div class="metric-label">Valid / invalid JSON</div>
+      <div class="metric-value">{{ valid_json_count }} / {{ invalid_json_count }}</div>
+      <div class="metric-sub">Request parsing totals for this date</div>
     </div>
   </div>
 </div>
@@ -37,11 +44,17 @@
 <section class="panel">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
-      <div class="eyebrow">RAW REQUEST ARCHIVE</div>
+      <div class="eyebrow">DAILY APPEND DOCUMENT</div>
       <h5 class="mb-0">All received payloads</h5>
     </div>
     <span class="pill">{{ selected_date }} · {{ webhook_count }} requests</span>
   </div>
+
+  {% if not raw_storage_enabled %}
+  <div class="alert alert-warning" role="alert">
+    Raw payload storage is disabled by SAVE_RAW_WEBHOOK_DATA=false. Daily counters are saved, but individual request bodies are not retained.
+  </div>
+  {% endif %}
 
   {% for item in webhooks %}
   <article class="border rounded-3 p-3 mb-3">
@@ -67,17 +80,21 @@
     </div>
 
     <details>
-      <summary class="small fw-semibold">View complete payload</summary>
+      <summary class="small fw-semibold">View complete received request</summary>
       {% if item.parse_status == 'valid_json' %}
       <pre class="payload mt-3 mb-0">{{ item.payload | tojson(indent=2) }}</pre>
       {% else %}
-      <div class="small text-warning mt-2">Invalid JSON was preserved as the original request body.</div>
+      <div class="small text-warning mt-2">Invalid JSON request body preserved.</div>
       <pre class="payload mt-2 mb-0">{{ item.raw_body }}</pre>
       {% endif %}
     </details>
   </article>
-  {% else %}
-  <div class="text-center text-secondary py-5">No TradingView webhook payloads received for {{ selected_date }}.</div>
   {% endfor %}
+
+  {% if raw_storage_enabled and not webhooks %}
+  <div class="text-center text-secondary py-5">No raw webhook requests are available for {{ selected_date }}.</div>
+  {% elif not webhook_count %}
+  <div class="text-center text-secondary py-5">No TradingView webhooks received for {{ selected_date }}.</div>
+  {% endif %}
 </section>
 {% endblock %}
