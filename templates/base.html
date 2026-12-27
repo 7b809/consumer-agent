@@ -17,7 +17,7 @@
   </nav>
   <main class="container-fluid px-4 py-4">{% block content %}{% endblock %}</main>
   <footer class="container-fluid px-4 py-3 small text-secondary">
-    Agent C1 · Raw TradingView payload collection · MongoDB <code>agent_c1.tradingview_webhooks</code>
+    Agent C1 · Raw TradingView payload collection · MongoDB <code>{{ mongo_database | default("agent_c1") }}.{{ webhook_collection_name | default("tradingview_webhook_daily") }}</code>
   </footer>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   {% block scripts %}{% endblock %}
