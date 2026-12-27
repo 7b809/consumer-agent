@@ -32,11 +32,11 @@ def db():
 
 
 def daily_webhook_collection():
-    return db()["tradingview_webhook_daily"]
+    return db()[settings.MONGO_WEBHOOK_COLLECTION]
 
 
 def daily_api_error_collection():
-    return db()["api_processing_errors_daily"]
+    return db()[settings.MONGO_API_ERRORS_COLLECTION]
 
 
 def record_api_failure(request, exception, stage, status_code=500, request_id=None):
@@ -172,7 +172,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="3.2.0",
+    version="3.3.0",
     lifespan=lifespan,
 )
 
@@ -302,7 +302,7 @@ def health(request: Request):
             "status": "healthy",
             "mongodb": "connected",
             "database": settings.MONGO_DB_NAME,
-            "collection": "tradingview_webhook_daily",
+            "collection": settings.MONGO_WEBHOOK_COLLECTION,
             "raw_payload_storage": settings.SAVE_RAW_WEBHOOK_DATA,
         }
     except Exception as exc:
@@ -363,5 +363,8 @@ def dashboard(
             "invalid_json_count": daily_document.get("invalid_json_count", 0),
             "raw_storage_enabled": raw_storage_enabled,
             "daily_document_id": daily_document.get("_id"),
+            "mongo_database": settings.MONGO_DB_NAME,
+            "webhook_collection_name": settings.MONGO_WEBHOOK_COLLECTION,
+            "api_errors_collection_name": settings.MONGO_API_ERRORS_COLLECTION,
         },
     )
