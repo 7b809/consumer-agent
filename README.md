@@ -23,11 +23,11 @@ Collection: `tradingview_webhook_daily`
 
 The document `_id` is the received date in IST format (`YYYY-MM-DD`). Every webhook received on that date updates the same document using an atomic MongoDB append:
 
-- `request_count`, `valid_json_count`, `invalid_json_count`, and `total_rows_received` are incremented.
+- `request_count`, `valid_json_count`, `invalid_json_count`, `invalid_row_count`, and `total_rows_received` track accepted and rejected requests.
 - `last_received_at` is updated.
-- When raw storage is enabled, request metadata and the parsed payload are appended as one element to `raw_requests`.
-- When raw storage is enabled, each valid entry stores the parsed JSON value in `payload`. The original HTTP body is never persisted.
-- Invalid JSON entries store parsing status and exception type only; the invalid body is not retained.
+- Each accepted webhook must contain a `rows` array with exactly one object. Requests with zero or multiple rows are rejected with HTTP 422.
+- When raw storage is enabled, request metadata, envelope fields, and the single signal row are appended to `raw_requests`. Signal fields (`row_id`, `date`, `time`, `signal`, prices, etc.) are stored directly at the record root; there is no nested `payload` object.
+- The original HTTP body is never persisted. Invalid JSON and invalid-row requests are counted and recorded in `api_processing_errors_daily`, without storing their bodies.
 
 The unique index on `received_date` protects the one-document-per-date rule. Concurrent requests append to the same daily document.
 
@@ -39,7 +39,7 @@ Set this environment variable:
 SAVE_RAW_WEBHOOK_DATA=true
 ```
 
-- `true` (default): append each request's parsed `payload` and request metadata to the daily document's `raw_requests` array. No raw HTTP body is stored.
+- `true` (default): append each request's single flattened signal row and request metadata to the daily document's `raw_requests` array. No raw HTTP body or nested payload is stored.
 - `false`: keep the daily document and its counters, but do not save individual request records or payloads.
 
 Restart/redeploy the service after changing the environment variable.
@@ -52,7 +52,7 @@ Each IST date has one document. API exceptions and server-side failures are appe
 
 ## Dashboard and health
 
-- `/` — displays the selected date's daily request count, row totals, parse totals, and every saved request payload when raw storage is enabled.
+- `/` — displays the selected date's daily request count, row totals, parse totals, and every saved flattened signal record when raw storage is enabled.
 - `/health` — checks MongoDB connectivity and reports the raw storage setting.
 
 ## Environment
