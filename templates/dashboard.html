@@ -80,12 +80,11 @@
     </div>
 
     <details>
-      <summary class="small fw-semibold">View complete received request</summary>
+      <summary class="small fw-semibold">View stored payload</summary>
       {% if item.parse_status == 'valid_json' %}
       <pre class="payload mt-3 mb-0">{{ item.payload | tojson(indent=2) }}</pre>
       {% else %}
-      <div class="small text-warning mt-2">Invalid JSON request body preserved.</div>
-      <pre class="payload mt-2 mb-0">{{ item.raw_body }}</pre>
+      <div class="small text-warning mt-2">The request contained invalid JSON. The body is not retained; only parsing status and error type are recorded.</div>
       {% endif %}
     </details>
   </article>
