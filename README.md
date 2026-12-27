@@ -26,8 +26,8 @@ The document `_id` is the received date in IST format (`YYYY-MM-DD`). Every webh
 - `request_count`, `valid_json_count`, `invalid_json_count`, and `total_rows_received` are incremented.
 - `last_received_at` is updated.
 - When raw storage is enabled, the complete request is appended as one element to `raw_requests`.
-- Each valid entry preserves the decoded JSON in `payload` and the original received JSON text in `raw_body`.
-- Invalid JSON entries preserve the received body and its base64 representation.
+- When raw storage is enabled, each valid entry stores the parsed JSON value in `payload`. The original HTTP body is never persisted.
+- Invalid JSON entries store parsing status and exception type only; the invalid body is not retained.
 
 The unique index on `received_date` protects the one-document-per-date rule. Concurrent requests append to the same daily document.
 
@@ -39,10 +39,16 @@ Set this environment variable:
 SAVE_RAW_WEBHOOK_DATA=true
 ```
 
-- `true` (default): save each complete request in the daily document's `raw_requests` array.
-- `false`: keep the daily document and its counters, but do not save individual raw request bodies or payloads.
+- `true` (default): append each request's parsed `payload` and request metadata to the daily document's `raw_requests` array. No raw HTTP body is stored.
+- `false`: keep the daily document and its counters, but do not save individual request records or payloads.
 
 Restart/redeploy the service after changing the environment variable.
+
+## Daily API exception tracking
+
+Collection: `api_processing_errors_daily`
+
+Each IST date has one document. API exceptions and server-side failures are appended to its `errors` array, with a failure count, UTC/IST timestamps, HTTP method/path, processing stage, status code, exception type, and request ID when available. Exception messages, credentials, and request bodies are deliberately excluded. Failure-record persistence is best-effort so it does not mask the original API failure.
 
 ## Dashboard and health
 
