@@ -384,6 +384,25 @@ def dashboard(
         key=lambda item: item.get("received_at") or datetime.min.replace(tzinfo=timezone.utc),
         reverse=True,
     )
+
+    # Jinja's tojson filter cannot serialize BSON/Python datetime values.
+    # Prepare a JSON-safe display string while leaving the MongoDB record untouched.
+    dashboard_requests = []
+    for stored_item in webhook_requests:
+        display_item = dict(stored_item)
+        try:
+            display_item["dashboard_json"] = json.dumps(
+                stored_item,
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            )
+        except (TypeError, ValueError) as exc:
+            log_safe_error(logger, "Dashboard record JSON formatting", exc, __file__)
+            display_item["dashboard_json"] = (
+                "{\\n  \"error\": \"Unable to format stored record for display\"\\n}"
+            )
+        dashboard_requests.append(display_item)
     raw_storage_enabled = daily_document.get(
         "raw_payload_storage_enabled",
         settings.SAVE_RAW_WEBHOOK_DATA,
@@ -403,7 +422,7 @@ def dashboard(
             "active": "dashboard",
             "dates": available_dates,
             "selected_date": selected_date,
-            "webhooks": webhook_requests,
+            "webhooks": dashboard_requests,
             "webhook_count": daily_document.get("request_count", 0),
             "total_rows": daily_document.get("total_rows_received", 0),
             "valid_json_count": daily_document.get("valid_json_count", 0),
