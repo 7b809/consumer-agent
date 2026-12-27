@@ -93,36 +93,28 @@ def current_ist():
     return datetime.now(IST)
 
 
-def payload_metadata(payload):
-    """Extract display metadata only; never alter the received payload."""
-    if not isinstance(payload, dict):
-        return {}
+def update_daily_request_counters(received_date, received_utc, received_ist, increments):
+    """Update daily totals even when a request is rejected before row storage."""
+    daily_webhook_collection().update_one(
+        {"_id": received_date},
+        {
+            "$setOnInsert": {"received_date": received_date, "created_at": received_utc},
+            "$set": {
+                "last_received_at": received_utc,
+                "last_received_at_ist": received_ist.isoformat(),
+                "raw_payload_storage_enabled": settings.SAVE_RAW_WEBHOOK_DATA,
+            },
+            "$inc": increments,
+        },
+        upsert=True,
+    )
 
-    rows = payload.get("rows")
-    return {
-        "source": payload.get("source"),
-        "symbol": payload.get("symbol"),
-        "timeframe": payload.get("timeframe"),
-        "session_ymd": payload.get("session_ymd"),
-        "row_count": payload.get("row_count"),
-        "rows_received": len(rows) if isinstance(rows, list) else None,
-    }
 
-
-def save_webhook_request(
-    request,
-    payload=None,
-    parse_error=None,
-    request_id=None,
-):
-    """Atomically append one webhook request to its received-date document."""
+def save_webhook_request(request, payload, row, request_id):
+    """Append exactly one flattened signal row to the daily date document."""
     received_ist = current_ist()
     received_utc = received_ist.astimezone(timezone.utc)
     received_date = received_ist.date().isoformat()
-    request_id = request_id or str(uuid4())
-    parse_status = "invalid_json" if parse_error else "valid_json"
-    metadata = payload_metadata(payload)
-
     request_entry = {
         "request_id": request_id,
         "received_at": received_utc,
@@ -130,63 +122,35 @@ def save_webhook_request(
         "http_method": request.method,
         "request_path": request.url.path,
         "content_type": request.headers.get("content-type"),
-        "parse_status": parse_status,
-        "payload_metadata": metadata,
+        "parse_status": "valid_json",
+        "source": payload.get("source"),
+        "symbol": payload.get("symbol"),
+        "timeframe": payload.get("timeframe"),
+        "session_ymd": payload.get("session_ymd"),
+        "declared_row_count": payload.get("row_count"),
     }
-
-    if settings.SAVE_RAW_WEBHOOK_DATA:
-        # Store the parsed payload only; never persist the raw HTTP body.
-        if not parse_error:
-            request_entry["payload"] = payload
-        else:
-            request_entry["parse_error_type"] = type(parse_error).__name__
-
-    collection = daily_webhook_collection()
+    request_entry.update(row)
     update = {
-        # Do not initialize counter fields here: they are incremented below.
-        # A field cannot appear in both $setOnInsert and $inc in one update.
-        "$setOnInsert": {
-            "received_date": received_date,
-            "created_at": received_utc,
-        },
+        "$setOnInsert": {"received_date": received_date, "created_at": received_utc},
         "$set": {
             "last_received_at": received_utc,
             "last_received_at_ist": received_ist.isoformat(),
             "raw_payload_storage_enabled": settings.SAVE_RAW_WEBHOOK_DATA,
         },
-        "$inc": {
-            "request_count": 1,
-            "valid_json_count": 1 if not parse_error else 0,
-            "invalid_json_count": 1 if parse_error else 0,
-            "total_rows_received": metadata.get("rows_received") or 0,
-        },
+        "$inc": {"request_count": 1, "valid_json_count": 1, "total_rows_received": 1},
     }
     if settings.SAVE_RAW_WEBHOOK_DATA:
         update["$push"] = {"raw_requests": request_entry}
-
-    # One document per IST date; $push and $inc are atomic for concurrent requests.
-    collection.update_one(
-        {"_id": received_date},
-        update,
-        upsert=True,
-    )
-
-    logger.info(
-        "Webhook appended request_id=%s date=%s parse_status=%s raw_saved=%s",
-        request_id,
-        received_date,
-        parse_status,
-        settings.SAVE_RAW_WEBHOOK_DATA,
-    )
+    daily_webhook_collection().update_one({"_id": received_date}, update, upsert=True)
+    logger.info("Single signal row appended request_id=%s date=%s row_id=%s raw_saved=%s",
+                request_id, received_date, row.get("row_id"), settings.SAVE_RAW_WEBHOOK_DATA)
     return {
         "request_id": request_id,
         "document_id": received_date,
         "received_date": received_date,
-        "parse_status": parse_status,
-        "request_count_incremented": True,
+        "stored_rows": 1 if settings.SAVE_RAW_WEBHOOK_DATA else 0,
         "raw_payload_saved": settings.SAVE_RAW_WEBHOOK_DATA,
     }
-
 
 @asynccontextmanager
 async def lifespan(app):
@@ -208,7 +172,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="3.1.0",
+    version="3.2.0",
     lifespan=lifespan,
 )
 
@@ -255,32 +219,62 @@ async def receive_tradingview_webhook(request: Request):
     except (json.JSONDecodeError, UnicodeDecodeError) as parse_exc:
         record_api_failure(request, parse_exc, "parse_request_json", 400, request_id)
         try:
-            saved = save_webhook_request(
-                request=request,
-                parse_error=parse_exc,
-                request_id=request_id,
+            received_ist = current_ist()
+            update_daily_request_counters(
+                received_ist.date().isoformat(),
+                received_ist.astimezone(timezone.utc),
+                received_ist,
+                {"request_count": 1, "invalid_json_count": 1},
             )
         except Exception as exc:
-            record_api_failure(request, exc, "persist_invalid_webhook", 503, request_id)
-            log_safe_error(logger, "Invalid webhook request persistence", exc, __file__)
-            raise HTTPException(
-                status_code=503,
-                detail="Webhook storage unavailable",
-            ) from None
+            record_api_failure(request, exc, "persist_invalid_json_counters", 503, request_id)
+            log_safe_error(logger, "Invalid JSON counter persistence", exc, __file__)
+            raise HTTPException(status_code=503, detail="Webhook storage unavailable") from None
 
-        logger.warning(
-            "Invalid JSON webhook recorded request_id=%s",
-            saved["request_id"],
-        )
+        logger.warning("Invalid JSON webhook rejected request_id=%s", request_id)
         raise HTTPException(
             status_code=400,
             detail="Invalid JSON; parse failure was recorded",
         ) from None
 
+    if not isinstance(payload, dict):
+        validation_error = ValueError("Webhook JSON must be an object")
+        validation_stage = "validate_payload_object"
+    elif not isinstance(payload.get("rows"), list):
+        validation_error = ValueError("Webhook must contain a rows array")
+        validation_stage = "validate_rows_array"
+    elif len(payload["rows"]) != 1:
+        validation_error = ValueError("Exactly one signal row is required per webhook request")
+        validation_stage = "validate_single_row"
+    elif not isinstance(payload["rows"][0], dict):
+        validation_error = ValueError("The single signal row must be a JSON object")
+        validation_stage = "validate_row_object"
+    else:
+        validation_error = None
+        validation_stage = None
+
+    if validation_error is not None:
+        record_api_failure(request, validation_error, validation_stage, 422, request_id)
+        try:
+            received_ist = current_ist()
+            update_daily_request_counters(
+                received_ist.date().isoformat(),
+                received_ist.astimezone(timezone.utc),
+                received_ist,
+                {"request_count": 1, "valid_json_count": 1, "invalid_row_count": 1},
+            )
+        except Exception as exc:
+            record_api_failure(request, exc, "persist_invalid_row_counters", 503, request_id)
+            log_safe_error(logger, "Invalid row counter persistence", exc, __file__)
+            raise HTTPException(status_code=503, detail="Webhook storage unavailable") from None
+        logger.warning("Webhook rejected request_id=%s stage=%s", request_id, validation_stage)
+        raise HTTPException(status_code=422, detail="Exactly one signal row is required in rows")
+
     try:
         saved = save_webhook_request(
             request=request,
             payload=payload,
+            row=payload["rows"][0],
             request_id=request_id,
         )
     except Exception as exc:
