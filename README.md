@@ -1,6 +1,6 @@
 # Agent C1 — TradingView Payload Collector
 
-Agent C1 is a minimal FastAPI ingestion service. It accepts TradingView webhook requests and appends them to a single MongoDB document for each received IST date. It does not perform signal processing, filtering, aggregation of signal rows, or trading decisions.
+Agent C1 is a FastAPI ingestion service. It accepts TradingView webhook requests and appends each accepted one-row signal to a single MongoDB document for each received IST date. It does not perform signal processing, filtering, aggregation of signal rows, or trading decisions.
 
 ## Webhook endpoint
 
@@ -15,6 +15,71 @@ Example Pine Script alert URL:
 https://YOUR-RAILWAY-DOMAIN/webhook/tradingview
 ```
 
+## Current Pine Script payload contract
+
+The current **Supertrend Pair Monitor + Webhook** sends one row per HTTP request. The envelope contains a `metadata` object and a single `row` object:
+
+```json
+{
+  "metadata": {
+    "date": "2026-12-28",
+    "session_ymd": 20261228,
+    "indicator_title": "Supertrend Pair Monitor + Webhook",
+    "source": "TV_ST_SAME_TIME_V6",
+    "symbol": "NSE:NIFTY",
+    "timeframe": "1",
+    "valid_rule": "BUY Only"
+  },
+  "row": {
+    "index": 1,
+    "p1_1_25_20261228_adv": "26100",
+    "calc_strike": "26100_CE",
+    "calc_price_s1": 245.50,
+    "pair": "CE_BUY+PE_SELL",
+    "pair_tag": null,
+    "spot": 26120.50,
+    "st_time": "09:25:00",
+    "xm_signal": "BUY / 09:25:00",
+    "xm_signal_action": "BUY",
+    "xm_signal_time": "09:25:00",
+    "xm_opp_leg": "SELL@P26100",
+    "valid": "valid",
+    "is_valid": true
+  }
+}
+```
+
+The values above illustrate the contract; actual values are supplied by TradingView. The backend does not hardcode the date-dependent `p1_1_25_YYYYMMDD_adv` key or enforce a fixed row-field list. It accepts additional row fields and preserves explicit JSON `null` values, including nullable calculated values and pair tags.
+
+### Row-wise dispatch
+
+- `webhookAllRows=false`: Pine sends only the newly stored row.
+- `webhookAllRows=true`: Pine sends each stored row as an individual alert/request.
+- Both modes are supported because every request contains exactly one `row` object.
+
+## Legacy payload compatibility
+
+The backend continues to accept the previous format with exactly one object in a `rows` array:
+
+```json
+{
+  "source": "TV_ST_SAME_TIME_V6",
+  "symbol": "NSE:NIFTY",
+  "timeframe": "1",
+  "session_ymd": 20261228,
+  "row_count": 1,
+  "rows": [
+    {
+      "row_id": 1,
+      "signal": "BUY",
+      "entry_price": 245.50
+    }
+  ]
+}
+```
+
+The new format is identified as `metadata_row_v1`; the legacy format is identified as `legacy_rows_v1`. Requests containing multiple rows are rejected: send one row per webhook request.
+
 ## Daily append storage
 
 Database: configured by `MONGO_DB_NAME` (default: `agent_c1`).
@@ -24,12 +89,13 @@ Collection: configured by `MONGO_WEBHOOK_COLLECTION` (default: `tradingview_webh
 The document `_id` is the received date in IST format (`YYYY-MM-DD`). Every webhook received on that date updates the same document using an atomic MongoDB append:
 
 - `request_count`, `valid_json_count`, `invalid_json_count`, `invalid_row_count`, and `total_rows_received` track accepted and rejected requests.
-- `last_received_at` is updated.
-- Each accepted webhook must contain a `rows` array with exactly one object. Requests with zero or multiple rows are rejected with HTTP 422.
-- When raw storage is enabled, request metadata, envelope fields, and the single signal row are appended to `raw_requests`. Signal fields (`row_id`, `date`, `time`, `signal`, prices, etc.) are stored directly at the record root; there is no nested `payload` object.
-- The original HTTP body is never persisted. Invalid JSON and invalid-row requests are counted and recorded in `api_processing_errors_daily`, without storing their bodies.
+- `last_received_at` and `last_received_at_ist` are updated.
+- Accepted request metadata and row fields are flattened into one record in `raw_requests`. Metadata is merged first and row fields second, so row values take precedence in the unlikely event of a key collision.
+- The record also includes request ID, UTC/IST receive timestamps, HTTP method/path, content type, parse status, and payload format.
+- Dynamic row keys and explicit null values are retained. The original HTTP request body is not stored.
+- Invalid JSON and invalid schema requests are counted and recorded in the configured API errors collection without storing request bodies.
 
-The unique index on `received_date` protects the one-document-per-date rule. Concurrent requests append to the same daily document.
+The daily document structure, collection configuration, historical records, and existing counters remain unchanged.
 
 ### Raw payload storage flag
 
@@ -39,25 +105,27 @@ Set this environment variable:
 SAVE_RAW_WEBHOOK_DATA=true
 ```
 
-- `true` (default): append each request's single flattened signal row and request metadata to the daily document's `raw_requests` array. No raw HTTP body or nested payload is stored.
-- `false`: keep the daily document and its counters, but do not save individual request records or payloads.
+- `true` (default): append each accepted flattened request record to the daily document's `raw_requests` array.
+- `false`: keep the daily document and its counters, but do not save individual request records or signal payloads.
 
 Restart/redeploy the service after changing the environment variable.
 
-## Daily API exception tracking
+## Validation, exception handling, and logging
 
-Collection: configured by `MONGO_API_ERRORS_COLLECTION` (default: `api_processing_errors_daily`).
-
-Each IST date has one document. API exceptions and server-side failures are appended to its `errors` array, with a failure count, UTC/IST timestamps, HTTP method/path, processing stage, status code, exception type, and request ID when available. Exception messages, credentials, and request bodies are deliberately excluded. Failure-record persistence is best-effort so it does not mask the original API failure.
+- Invalid JSON returns HTTP 400 and increments the invalid JSON counter.
+- A non-object payload, missing/wrongly typed metadata or row, or invalid legacy rows structure returns HTTP 422 and increments the invalid row counter.
+- MongoDB persistence failures return HTTP 503; the request is not reported as successfully stored.
+- API failure records are best-effort and include processing stage, status, exception type, timestamps, method/path, and request ID when available. Exception messages, credentials, and request bodies are deliberately excluded.
+- Application logs include request IDs and processing stages. Sensitive request contents are not logged.
 
 ## Dashboard and health
 
-- `/` — displays the selected date's daily request count, row totals, parse totals, and every saved flattened signal record when raw storage is enabled.
-- `/health` — checks MongoDB connectivity and reports the raw storage setting.
+- `/` — displays daily counters and the new metadata/signal fields, while retaining the expandable complete flattened record. Legacy records remain readable.
+- `/health` — checks MongoDB connectivity and reports the configured database, collection, and raw-storage setting.
 
 ## Environment
 
-Required:
+Required/configurable:
 
 - `MONGO_URL`
 - `MONGO_DB_NAME` (defaults to `agent_c1`)
@@ -72,11 +140,6 @@ pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-## Existing per-request records
+## Historical data and collection configuration
 
-Previously stored documents in the legacy `tradingview_webhooks` collection are left untouched. New requests are written to `tradingview_webhook_daily`; no historical data is automatically deleted or rewritten.
-
-
-### MongoDB collection configuration
-
-Set `MONGO_WEBHOOK_COLLECTION` and `MONGO_API_ERRORS_COLLECTION` in your deployment environment (Railway Variables) to choose the daily webhook and API error collections. The application reads these values from environment variables at startup; no collection names need to be edited in Python source. The `.env.example` file lists the supported variable names and defaults.
+Existing daily documents and historical records are left untouched. The application does not rewrite or delete prior records. Set `MONGO_WEBHOOK_COLLECTION` and `MONGO_API_ERRORS_COLLECTION` in the deployment environment (Railway Variables) to select the collections; no collection names need to be edited in Python source. The `.env.example` file lists the supported variable names and defaults.
