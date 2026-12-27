@@ -1,4 +1,3 @@
-import base64
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -34,6 +33,47 @@ def db():
 
 def daily_webhook_collection():
     return db()["tradingview_webhook_daily"]
+
+
+def daily_api_error_collection():
+    return db()["api_processing_errors_daily"]
+
+
+def record_api_failure(request, exception, stage, status_code=500, request_id=None):
+    """Best-effort append of an API failure to one document per IST date."""
+    occurred_ist = current_ist()
+    occurred_utc = occurred_ist.astimezone(timezone.utc)
+    received_date = occurred_ist.date().isoformat()
+    failure = {
+        "failure_id": str(uuid4()),
+        "request_id": request_id,
+        "occurred_at": occurred_utc,
+        "occurred_at_ist": occurred_ist.isoformat(),
+        "http_method": getattr(request, "method", None),
+        "request_path": str(getattr(getattr(request, "url", None), "path", "")),
+        "stage": stage,
+        "status_code": status_code,
+        "exception_type": type(exception).__name__,
+    }
+    try:
+        daily_api_error_collection().update_one(
+            {"_id": received_date},
+            {
+                "$setOnInsert": {"received_date": received_date, "created_at": occurred_utc},
+                "$set": {"last_failure_at": occurred_utc, "last_failure_at_ist": occurred_ist.isoformat()},
+                "$inc": {"failure_count": 1},
+                "$push": {"errors": failure},
+            },
+            upsert=True,
+        )
+        logger.error("API failure recorded request_id=%s date=%s stage=%s exception_type=%s status=%s",
+                     request_id, received_date, stage, type(exception).__name__, status_code)
+        if hasattr(request, "state"):
+            request.state.api_failure_recorded = True
+    except Exception as storage_exc:
+        log_safe_error(logger, "API failure record persistence", storage_exc, __file__)
+        logger.error("API failure could not be persisted request_id=%s stage=%s original_exception_type=%s",
+                     request_id, stage, type(exception).__name__)
 
 
 def connect_database():
@@ -96,13 +136,11 @@ def save_webhook_request(
     }
 
     if settings.SAVE_RAW_WEBHOOK_DATA:
-        # Preserve both the decoded JSON value and the exact received body text.
-        request_entry["raw_body"] = raw_body.decode("utf-8", errors="replace")
-        if parse_error:
-            request_entry["raw_body_base64"] = base64.b64encode(raw_body).decode("ascii")
-            request_entry["parse_error_type"] = type(parse_error).__name__
-        else:
+        # Store the parsed payload only; never persist the raw HTTP body.
+        if not parse_error:
             request_entry["payload"] = payload
+        else:
+            request_entry["parse_error_type"] = type(parse_error).__name__
 
     collection = daily_webhook_collection()
     update = {
@@ -179,13 +217,15 @@ app = FastAPI(
 @app.middleware("http")
 async def safe_exception_middleware(request: Request, call_next):
     try:
-        return await call_next(request)
+        response = await call_next(request)
+        if response.status_code >= 500 and not getattr(request.state, "api_failure_recorded", False):
+            record_api_failure(request, RuntimeError("API returned server error"),
+                               "unhandled_server_response", response.status_code)
+        return response
     except Exception as exc:
+        record_api_failure(request, exc, "unhandled_request_exception", 500)
         log_safe_error(logger, "Unhandled request error", exc, __file__)
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "Internal server error"},
-        )
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
 app.mount("/static", StaticFiles(directory=str(settings.STATIC)), name="static")
@@ -204,6 +244,7 @@ async def receive_tradingview_webhook(request: Request):
     try:
         raw_body = await request.body()
     except Exception as exc:
+        record_api_failure(request, exc, "read_request_body", 400, request_id)
         log_safe_error(logger, "TradingView request body read", exc, __file__)
         raise HTTPException(
             status_code=400,
@@ -213,6 +254,7 @@ async def receive_tradingview_webhook(request: Request):
     try:
         payload = json.loads(raw_body)
     except (json.JSONDecodeError, UnicodeDecodeError) as parse_exc:
+        record_api_failure(request, parse_exc, "parse_request_json", 400, request_id)
         try:
             saved = save_webhook_request(
                 request=request,
@@ -221,6 +263,7 @@ async def receive_tradingview_webhook(request: Request):
                 request_id=request_id,
             )
         except Exception as exc:
+            record_api_failure(request, exc, "persist_invalid_webhook", 503, request_id)
             log_safe_error(logger, "Invalid webhook request persistence", exc, __file__)
             raise HTTPException(
                 status_code=503,
@@ -244,6 +287,7 @@ async def receive_tradingview_webhook(request: Request):
             request_id=request_id,
         )
     except Exception as exc:
+        record_api_failure(request, exc, "persist_webhook", 503, request_id)
         log_safe_error(logger, "TradingView webhook persistence", exc, __file__)
         logger.error("Webhook persistence failed request_id=%s", request_id)
         raise HTTPException(
@@ -271,6 +315,7 @@ def health():
             "raw_payload_storage": settings.SAVE_RAW_WEBHOOK_DATA,
         }
     except Exception as exc:
+        record_api_failure(request, exc, "health_check", 503)
         log_safe_error(logger, "Health check", exc, __file__)
         raise HTTPException(status_code=503, detail="MongoDB unavailable") from None
 
