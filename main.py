@@ -111,7 +111,6 @@ def payload_metadata(payload):
 
 def save_webhook_request(
     request,
-    raw_body,
     payload=None,
     parse_error=None,
     request_id=None,
@@ -242,7 +241,7 @@ async def receive_tradingview_webhook(request: Request):
     )
 
     try:
-        raw_body = await request.body()
+        request_bytes = await request.body()
     except Exception as exc:
         record_api_failure(request, exc, "read_request_body", 400, request_id)
         log_safe_error(logger, "TradingView request body read", exc, __file__)
@@ -252,13 +251,12 @@ async def receive_tradingview_webhook(request: Request):
         ) from None
 
     try:
-        payload = json.loads(raw_body)
+        payload = json.loads(request_bytes)
     except (json.JSONDecodeError, UnicodeDecodeError) as parse_exc:
         record_api_failure(request, parse_exc, "parse_request_json", 400, request_id)
         try:
             saved = save_webhook_request(
                 request=request,
-                raw_body=raw_body,
                 parse_error=parse_exc,
                 request_id=request_id,
             )
@@ -282,7 +280,6 @@ async def receive_tradingview_webhook(request: Request):
     try:
         saved = save_webhook_request(
             request=request,
-            raw_body=raw_body,
             payload=payload,
             request_id=request_id,
         )
@@ -303,7 +300,7 @@ async def receive_tradingview_webhook(request: Request):
 
 
 @app.get("/health")
-def health():
+def health(request: Request):
     logger.info("Health check requested")
     try:
         db().command("ping")
