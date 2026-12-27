@@ -32,17 +32,21 @@ def db():
     return client[settings.MONGO_DB_NAME]
 
 
-def webhook_collection():
-    return db()["tradingview_webhooks"]
+def daily_webhook_collection():
+    return db()["tradingview_webhook_daily"]
 
 
 def connect_database():
-    database = db()
-    database["tradingview_webhooks"].create_index(
-        [("received_date", DESCENDING), ("received_at", DESCENDING)],
-        name="received_date_received_at",
+    collection = daily_webhook_collection()
+    collection.create_index(
+        [("received_date", DESCENDING)],
+        unique=True,
+        name="unique_received_date",
     )
-    logger.info("Webhook collection and dashboard index ready")
+    logger.info(
+        "Daily webhook collection ready raw_payload_storage=%s",
+        settings.SAVE_RAW_WEBHOOK_DATA,
+    )
 
 
 def current_ist():
@@ -50,7 +54,7 @@ def current_ist():
 
 
 def payload_metadata(payload):
-    """Extract display metadata only; the original payload is stored unchanged."""
+    """Extract display metadata only; never alter the received payload."""
     if not isinstance(payload, dict):
         return {}
 
@@ -65,43 +69,87 @@ def payload_metadata(payload):
     }
 
 
-def save_webhook_request(request, raw_body, payload=None, parse_error=None, request_id=None):
-    """Persist one complete HTTP request as one MongoDB document."""
+def save_webhook_request(
+    request,
+    raw_body,
+    payload=None,
+    parse_error=None,
+    request_id=None,
+):
+    """Atomically append one webhook request to its received-date document."""
     received_ist = current_ist()
     received_utc = received_ist.astimezone(timezone.utc)
+    received_date = received_ist.date().isoformat()
     request_id = request_id or str(uuid4())
+    parse_status = "invalid_json" if parse_error else "valid_json"
+    metadata = payload_metadata(payload)
 
-    document = {
+    request_entry = {
         "request_id": request_id,
         "received_at": received_utc,
         "received_at_ist": received_ist.isoformat(),
-        "received_date": received_ist.date().isoformat(),
         "http_method": request.method,
         "request_path": request.url.path,
         "content_type": request.headers.get("content-type"),
-        "payload": payload,
-        "payload_metadata": payload_metadata(payload),
-        "parse_status": "invalid_json" if parse_error else "valid_json",
+        "parse_status": parse_status,
+        "payload_metadata": metadata,
     }
 
-    if parse_error:
-        document["parse_error_type"] = type(parse_error).__name__
-        document["raw_body"] = raw_body.decode("utf-8", errors="replace")
-        document["raw_body_base64"] = base64.b64encode(raw_body).decode("ascii")
+    if settings.SAVE_RAW_WEBHOOK_DATA:
+        # Preserve both the decoded JSON value and the exact received body text.
+        request_entry["raw_body"] = raw_body.decode("utf-8", errors="replace")
+        if parse_error:
+            request_entry["raw_body_base64"] = base64.b64encode(raw_body).decode("ascii")
+            request_entry["parse_error_type"] = type(parse_error).__name__
+        else:
+            request_entry["payload"] = payload
 
-    result = webhook_collection().insert_one(document)
+    collection = daily_webhook_collection()
+    update = {
+        "$setOnInsert": {
+            "received_date": received_date,
+            "created_at": received_utc,
+            "request_count": 0,
+            "valid_json_count": 0,
+            "invalid_json_count": 0,
+        },
+        "$set": {
+            "last_received_at": received_utc,
+            "last_received_at_ist": received_ist.isoformat(),
+            "raw_payload_storage_enabled": settings.SAVE_RAW_WEBHOOK_DATA,
+        },
+        "$inc": {
+            "request_count": 1,
+            "valid_json_count": 1 if not parse_error else 0,
+            "invalid_json_count": 1 if parse_error else 0,
+            "total_rows_received": metadata.get("rows_received") or 0,
+        },
+    }
+    if settings.SAVE_RAW_WEBHOOK_DATA:
+        update["$push"] = {"raw_requests": request_entry}
+
+    # The date is the document key: all requests received on this IST date
+    # update the same MongoDB document. $push is an atomic append operation.
+    collection.update_one(
+        {"_id": received_date},
+        update,
+        upsert=True,
+    )
+
     logger.info(
-        "Webhook payload stored request_id=%s mongo_id=%s date=%s parse_status=%s",
+        "Webhook appended request_id=%s date=%s parse_status=%s raw_saved=%s",
         request_id,
-        str(result.inserted_id),
-        document["received_date"],
-        document["parse_status"],
+        received_date,
+        parse_status,
+        settings.SAVE_RAW_WEBHOOK_DATA,
     )
     return {
         "request_id": request_id,
-        "document_id": str(result.inserted_id),
-        "received_date": document["received_date"],
-        "parse_status": document["parse_status"],
+        "document_id": received_date,
+        "received_date": received_date,
+        "parse_status": parse_status,
+        "request_count_incremented": True,
+        "raw_payload_saved": settings.SAVE_RAW_WEBHOOK_DATA,
     }
 
 
@@ -125,7 +173,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="2.0.0",
+    version="3.0.0",
     lifespan=lifespan,
 )
 
@@ -182,12 +230,12 @@ async def receive_tradingview_webhook(request: Request):
             ) from None
 
         logger.warning(
-            "Invalid JSON webhook preserved request_id=%s",
+            "Invalid JSON webhook appended request_id=%s",
             saved["request_id"],
         )
         raise HTTPException(
             status_code=400,
-            detail="Invalid JSON; original request body was preserved",
+            detail="Invalid JSON; request was preserved when raw storage is enabled",
         ) from None
 
     try:
@@ -207,7 +255,7 @@ async def receive_tradingview_webhook(request: Request):
 
     return {
         "status": "success",
-        "message": "Webhook payload stored",
+        "message": "Webhook appended to daily document",
         **saved,
     }
 
@@ -221,7 +269,8 @@ def health():
             "status": "healthy",
             "mongodb": "connected",
             "database": settings.MONGO_DB_NAME,
-            "collection": "tradingview_webhooks",
+            "collection": "tradingview_webhook_daily",
+            "raw_payload_storage": settings.SAVE_RAW_WEBHOOK_DATA,
         }
     except Exception as exc:
         log_safe_error(logger, "Health check", exc, __file__)
@@ -233,7 +282,7 @@ def dashboard(
     request: Request,
     date: str | None = Query(default=None),
 ):
-    collection = webhook_collection()
+    collection = daily_webhook_collection()
     available_dates = sorted(
         collection.distinct("received_date"),
         reverse=True,
@@ -247,18 +296,23 @@ def dashboard(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format") from None
 
-    webhooks = list(
-        collection.find({"received_date": selected_date}).sort("received_at", DESCENDING)
+    daily_document = collection.find_one({"_id": selected_date}) or {}
+    webhook_requests = daily_document.get("raw_requests", [])
+    webhook_requests = sorted(
+        webhook_requests,
+        key=lambda item: item.get("received_at") or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
     )
-    total_rows = sum(
-        item.get("payload_metadata", {}).get("rows_received") or 0
-        for item in webhooks
+    raw_storage_enabled = daily_document.get(
+        "raw_payload_storage_enabled",
+        settings.SAVE_RAW_WEBHOOK_DATA,
     )
 
     logger.info(
-        "Webhook dashboard viewed date=%s webhook_count=%s",
+        "Daily webhook dashboard viewed date=%s request_count=%s raw_saved=%s",
         selected_date,
-        len(webhooks),
+        daily_document.get("request_count", 0),
+        raw_storage_enabled,
     )
 
     return templates.TemplateResponse(
@@ -268,8 +322,12 @@ def dashboard(
             "active": "dashboard",
             "dates": available_dates,
             "selected_date": selected_date,
-            "webhooks": webhooks,
-            "webhook_count": len(webhooks),
-            "total_rows": total_rows,
+            "webhooks": webhook_requests,
+            "webhook_count": daily_document.get("request_count", 0),
+            "total_rows": daily_document.get("total_rows_received", 0),
+            "valid_json_count": daily_document.get("valid_json_count", 0),
+            "invalid_json_count": daily_document.get("invalid_json_count", 0),
+            "raw_storage_enabled": raw_storage_enabled,
+            "daily_document_id": daily_document.get("_id"),
         },
     )
