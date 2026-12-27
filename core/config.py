@@ -21,6 +21,8 @@ class Settings:
     APP_PORT = int(os.getenv("APP_PORT", "8000"))
     MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017/")
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "agent_c1")
+    MONGO_WEBHOOK_COLLECTION = os.getenv("MONGO_WEBHOOK_COLLECTION", "tradingview_webhook_daily")
+    MONGO_API_ERRORS_COLLECTION = os.getenv("MONGO_API_ERRORS_COLLECTION", "api_processing_errors_daily")
 
     # When true, each parsed payload and its request metadata are appended to
     # the date's raw_requests array. The original HTTP body is never persisted.
