@@ -69,22 +69,22 @@
       </div>
     </div>
 
-    {% set meta = item.payload_metadata or {} %}
+    {% set meta = item %}
     <div class="row g-2 small mb-3">
       <div class="col-6 col-lg-2"><span class="text-secondary">Source</span><br>{{ meta.source or '—' }}</div>
       <div class="col-6 col-lg-2"><span class="text-secondary">Symbol</span><br>{{ meta.symbol or '—' }}</div>
       <div class="col-6 col-lg-2"><span class="text-secondary">Timeframe</span><br>{{ meta.timeframe or '—' }}</div>
       <div class="col-6 col-lg-2"><span class="text-secondary">Session</span><br>{{ meta.session_ymd or '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Declared rows</span><br>{{ meta.row_count if meta.row_count is not none else '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Rows received</span><br>{{ meta.rows_received if meta.rows_received is not none else '—' }}</div>
+      <div class="col-6 col-lg-2"><span class="text-secondary">Declared rows</span><br>{{ meta.declared_row_count if meta.declared_row_count is not none else '—' }}</div>
+      <div class="col-6 col-lg-2"><span class="text-secondary">Rows received</span><br>1</div>
     </div>
 
     <details>
-      <summary class="small fw-semibold">View stored payload</summary>
+      <summary class="small fw-semibold">View flattened signal record</summary>
       {% if item.parse_status == 'valid_json' %}
-      <pre class="payload mt-3 mb-0">{{ item.payload | tojson(indent=2) }}</pre>
+      <pre class="payload mt-3 mb-0">{{ item | tojson(indent=2) }}</pre>
       {% else %}
-      <div class="small text-warning mt-2">The request contained invalid JSON. The body is not retained; only parsing status and error type are recorded.</div>
+      <div class="small text-warning mt-2">This request did not contain a valid single signal row; see the daily API error collection.</div>
       {% endif %}
     </details>
   </article>
