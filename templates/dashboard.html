@@ -4,16 +4,22 @@
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
   <div>
     <div class="eyebrow">TRADINGVIEW INGESTION</div>
-    <h1 class="page-title">Webhook payloads</h1>
-    <p class="text-secondary mb-0">One MongoDB document per received date; each request is appended to that date's document.</p>
+    <h1 class="page-title">Webhook signals</h1>
+    <p class="text-secondary mb-0">Signal rows are displayed in a table; open the final column to inspect each complete JSON payload.</p>
   </div>
-  <form class="d-flex gap-2 align-items-center">
+  <form class="d-flex gap-2 align-items-center" method="get">
     <label class="small text-secondary" for="date">Received date</label>
-    <select id="date" class="form-select form-select-sm date-select" name="date" onchange="this.form.submit()">
-      {% for d in dates %}
-      <option value="{{ d }}" {% if d == selected_date %}selected{% endif %}>{{ d }}</option>
-      {% endfor %}
-    </select>
+    <input
+      id="date"
+      class="form-control form-control-sm"
+      style="width: 165px;"
+      type="date"
+      name="date"
+      value="{{ selected_date }}"
+      required
+      onchange="this.form.submit()"
+    >
+    <noscript><button class="btn btn-sm btn-primary" type="submit">Go</button></noscript>
   </form>
 </div>
 
@@ -22,14 +28,14 @@
     <div class="metric">
       <div class="metric-label">Webhook requests</div>
       <div class="metric-value">{{ webhook_count }}</div>
-      <div class="metric-sub">Appended to this date's document</div>
+      <div class="metric-sub">Requests received on the selected date</div>
     </div>
   </div>
   <div class="col-12 col-md-4">
     <div class="metric">
       <div class="metric-label">Signal rows received</div>
       <div class="metric-value">{{ total_rows }}</div>
-      <div class="metric-sub">Total rows across all valid requests</div>
+      <div class="metric-sub">Total rows across valid requests</div>
     </div>
   </div>
   <div class="col-12 col-md-4">
@@ -44,75 +50,88 @@
 <section class="panel">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
-      <div class="eyebrow">DAILY APPEND DOCUMENT</div>
-      <h5 class="mb-0">All received payloads</h5>
+      <div class="eyebrow">DAILY SIGNAL TABLE</div>
+      <h5 class="mb-0">Signal rows · {{ selected_date }}</h5>
     </div>
     <span class="pill">{{ selected_date }} · {{ webhook_count }} requests</span>
   </div>
 
   {% if not raw_storage_enabled %}
   <div class="alert alert-warning" role="alert">
-    Raw payload storage is disabled by SAVE_RAW_WEBHOOK_DATA=false. Daily counters are saved, but individual request bodies are not retained.
+    Raw payload storage is disabled by SAVE_RAW_WEBHOOK_DATA=false. Daily counters are saved, but individual signal rows and JSON payloads are not retained.
   </div>
   {% endif %}
 
-  {% for item in webhooks %}
-  <article class="border rounded-3 p-3 mb-3">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-      <div>
-        <div class="fw-semibold">Request {{ loop.index }}</div>
-        <div class="small text-secondary font-monospace">{{ item.request_id }}</div>
-      </div>
-      <div class="text-end">
-        <span class="pill">{{ item.parse_status }}</span>
-        <div class="small text-secondary mt-1">{{ item.received_at_ist }}</div>
-      </div>
-    </div>
-
-    {% set meta = item %}
-    <div class="row g-2 small mb-3">
-      <div class="col-12 col-lg-4"><span class="text-secondary">Indicator</span><br>{{ meta.indicator_title or '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Source</span><br>{{ meta.source or '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Symbol</span><br>{{ meta.symbol or '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Timeframe</span><br>{{ meta.timeframe or '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Session</span><br>{{ meta.session_ymd or meta.date or '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">Valid rule</span><br>{{ meta.valid_rule or '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">Calculated strike</span><br><strong>{{ meta.calc_strike or '—' }}</strong></div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">Calculated price (S1)</span><br>{{ meta.calc_price_s1 if meta.calc_price_s1 is not none else '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">Pair</span><br>{{ meta.pair or '—' }}{% if meta.pair_tag is not none %} · {{ meta.pair_tag }}{% endif %}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">Spot</span><br>{{ meta.spot if meta.spot is not none else '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">ST time</span><br>{{ meta.st_time or '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">XM signal</span><br>{{ meta.xm_signal or meta.signal or '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">XM action</span><br>{{ meta.xm_signal_action or meta.direction or '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">XM time</span><br>{{ meta.xm_signal_time or '—' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">XM opposite leg</span><br>{{ meta.xm_opp_leg or '—' }}</div>
-      <div class="col-6 col-lg-3">
-        <span class="text-secondary">Validity</span><br>
-        {% if meta.is_valid is sameas true or meta.valid == 'valid' %}
-        <span class="text-success fw-semibold">VALID</span>
-        {% elif meta.is_valid is sameas false or meta.valid %}
-        <span class="text-danger fw-semibold">{{ meta.valid or 'NOT VALID' }}</span>
-        {% else %}—{% endif %}
-      </div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">Payload format</span><br>{{ meta.payload_format or 'legacy' }}</div>
-      <div class="col-6 col-lg-3"><span class="text-secondary">Rows received</span><br>1</div>
-    </div>
-
-    <details>
-      <summary class="small fw-semibold">View complete flattened signal record</summary>
-      {% if item.parse_status == 'valid_json' %}
-      <pre class="payload mt-3 mb-0">{{ item.dashboard_json }}</pre>
-      {% else %}
-      <div class="small text-warning mt-2">This request did not contain a valid single signal row; see the daily API error collection.</div>
-      {% endif %}
-    </details>
-  </article>
-  {% endfor %}
-
-  {% if raw_storage_enabled and not webhooks %}
-  <div class="text-center text-secondary py-5">No raw webhook requests are available for {{ selected_date }}.</div>
-  {% elif not webhook_count %}
-  <div class="text-center text-secondary py-5">No TradingView webhooks received for {{ selected_date }}.</div>
+  {% if webhooks %}
+  <div class="table-responsive">
+    <table class="table table-sm table-bordered table-hover align-middle mb-0 text-nowrap">
+      <thead class="table-dark">
+        <tr>
+          <th scope="col">#</th>
+          <th scope="col">{{ p1_column_label }}</th>
+          <th scope="col">Calc Strike</th>
+          <th scope="col">Calc Price (S1)</th>
+          <th scope="col">Pair</th>
+          <th scope="col">Spot</th>
+          <th scope="col">ST Time</th>
+          <th scope="col">XM Signal</th>
+          <th scope="col">XM Opp Leg</th>
+          <th scope="col">Valid</th>
+          <th scope="col">Payload JSON</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in webhooks %}
+        <tr>
+          <th scope="row">{{ loop.index }}</th>
+          <td>{{ item.get(p1_column) if p1_column and item.get(p1_column) is not none else '—' }}</td>
+          <td class="fw-semibold">{{ item.calc_strike or '—' }}</td>
+          <td>
+            {% if item.calc_price_s1 is not none %}
+              {{ item.calc_price_s1 }}
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td>{{ item.pair or '—' }}{% if item.pair_tag is not none %} [{{ item.pair_tag }}]{% endif %}</td>
+          <td>{{ item.spot if item.spot is not none else '—' }}</td>
+          <td>{{ item.st_time or '—' }}</td>
+          <td>
+            {% if item.xm_signal %}
+              {{ item.xm_signal }}
+            {% else %}
+              {{ item.signal or '—' }}
+            {% endif %}
+          </td>
+          <td>{{ item.xm_opp_leg or '—' }}</td>
+          <td>
+            {% if item.is_valid is sameas true or item.valid == 'valid' %}
+              <span class="text-success fw-semibold">valid</span>
+            {% elif item.is_valid is sameas false or item.valid %}
+              <span class="text-danger fw-semibold">{{ item.valid or 'not valid' }}</span>
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td>
+            {% if item.parse_status == 'valid_json' %}
+            <details>
+              <summary class="small fw-semibold" style="cursor:pointer;">View JSON</summary>
+              <pre class="payload mt-2 mb-0" style="white-space:pre-wrap; min-width:320px; max-width:560px;">{{ item.dashboard_json }}</pre>
+            </details>
+            {% else %}
+            <span class="text-warning small">No valid JSON row</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif not raw_storage_enabled %}
+  <div class="text-center text-secondary py-5">No stored signal payloads are available for {{ selected_date }}.</div>
+  {% else %}
+  <div class="text-center text-secondary py-5">No TradingView webhook rows found for {{ selected_date }}.</div>
   {% endif %}
 </section>
 {% endblock %}
