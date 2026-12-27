@@ -3,16 +3,36 @@ from functools import lru_cache
 from pathlib import Path
 from dotenv import load_dotenv
 import os
-ROOT=Path(__file__).resolve().parent.parent
-load_dotenv(ROOT/".env")
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 class Settings:
-    APP_NAME="Agent C1"
-    APP_HOST=os.getenv("APP_HOST","0.0.0.0")
-    APP_PORT=int(os.getenv("APP_PORT","8000"))
-    MONGO_URL=os.getenv("MONGO_URL","mongodb://localhost:27017/")
-    MONGO_DB_NAME=os.getenv("MONGO_DB_NAME","agent_c1")
-    TEMPLATES=ROOT/"templates"
-    STATIC=ROOT/"static"
+    APP_NAME = "Agent C1"
+    APP_HOST = os.getenv("APP_HOST", "0.0.0.0")
+    APP_PORT = int(os.getenv("APP_PORT", "8000"))
+    MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017/")
+    MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "agent_c1")
+
+    # When true, each full incoming request is appended to the date's
+    # raw_requests array. When false, only daily counters/metadata are stored.
+    SAVE_RAW_WEBHOOK_DATA = env_bool("SAVE_RAW_WEBHOOK_DATA", True)
+
+    TEMPLATES = ROOT / "templates"
+    STATIC = ROOT / "static"
+
+
 @lru_cache
-def get_settings(): return Settings()
-settings=get_settings()
+def get_settings():
+    return Settings()
+
+
+settings = get_settings()
