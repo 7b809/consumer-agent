@@ -106,12 +106,11 @@ def save_webhook_request(
 
     collection = daily_webhook_collection()
     update = {
+        # Do not initialize counter fields here: they are incremented below.
+        # A field cannot appear in both $setOnInsert and $inc in one update.
         "$setOnInsert": {
             "received_date": received_date,
             "created_at": received_utc,
-            "request_count": 0,
-            "valid_json_count": 0,
-            "invalid_json_count": 0,
         },
         "$set": {
             "last_received_at": received_utc,
@@ -128,8 +127,7 @@ def save_webhook_request(
     if settings.SAVE_RAW_WEBHOOK_DATA:
         update["$push"] = {"raw_requests": request_entry}
 
-    # The date is the document key: all requests received on this IST date
-    # update the same MongoDB document. $push is an atomic append operation.
+    # One document per IST date; $push and $inc are atomic for concurrent requests.
     collection.update_one(
         {"_id": received_date},
         update,
@@ -173,7 +171,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="3.0.0",
+    version="3.0.1",
     lifespan=lifespan,
 )
 
