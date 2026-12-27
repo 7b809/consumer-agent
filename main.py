@@ -364,13 +364,25 @@ def dashboard(
     date: str | None = Query(default=None),
 ):
     collection = daily_webhook_collection()
-    available_dates = sorted(
-        collection.distinct("received_date"),
-        reverse=True,
-    )
-    selected_date = date or (
-        available_dates[0] if available_dates else current_ist().date().isoformat()
-    )
+    today = current_ist().date().isoformat()
+
+    # Default to today's daily document when it exists. If it does not,
+    # fall back to the latest date that actually contains saved webhook rows.
+    if date:
+        selected_date = date
+    elif collection.find_one({"_id": today}, {"_id": 1}) is not None:
+        selected_date = today
+    else:
+        latest_nonempty = collection.find_one(
+            {"raw_requests.0": {"$exists": True}},
+            sort=[("received_date", DESCENDING)],
+            projection={"_id": 1},
+        )
+        selected_date = (
+            latest_nonempty.get("_id")
+            if latest_nonempty
+            else today
+        )
 
     try:
         datetime.strptime(selected_date, "%Y-%m-%d")
@@ -403,6 +415,20 @@ def dashboard(
                 "{\\n  \"error\": \"Unable to format stored record for display\"\\n}"
             )
         dashboard_requests.append(display_item)
+    p1_column = next(
+        (
+            key
+            for item in webhook_requests
+            for key in item
+            if key.startswith("p1_1_25_") and key.endswith("_adv")
+        ),
+        None,
+    )
+    p1_column_label = (
+        f"P1 (1-25) {p1_column[len('p1_1_25_'):-len('_adv')]} [ADV]"
+        if p1_column
+        else "P1 (1-25) [ADV]"
+    )
     raw_storage_enabled = daily_document.get(
         "raw_payload_storage_enabled",
         settings.SAVE_RAW_WEBHOOK_DATA,
@@ -420,7 +446,8 @@ def dashboard(
         name="dashboard.html",
         context={
             "active": "dashboard",
-            "dates": available_dates,
+            "p1_column": p1_column,
+            "p1_column_label": p1_column_label,
             "selected_date": selected_date,
             "webhooks": dashboard_requests,
             "webhook_count": daily_document.get("request_count", 0),
