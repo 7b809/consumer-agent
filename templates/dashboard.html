@@ -71,16 +71,35 @@
 
     {% set meta = item %}
     <div class="row g-2 small mb-3">
+      <div class="col-12 col-lg-4"><span class="text-secondary">Indicator</span><br>{{ meta.indicator_title or '—' }}</div>
       <div class="col-6 col-lg-2"><span class="text-secondary">Source</span><br>{{ meta.source or '—' }}</div>
       <div class="col-6 col-lg-2"><span class="text-secondary">Symbol</span><br>{{ meta.symbol or '—' }}</div>
       <div class="col-6 col-lg-2"><span class="text-secondary">Timeframe</span><br>{{ meta.timeframe or '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Session</span><br>{{ meta.session_ymd or '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Declared rows</span><br>{{ meta.declared_row_count if meta.declared_row_count is not none else '—' }}</div>
-      <div class="col-6 col-lg-2"><span class="text-secondary">Rows received</span><br>1</div>
+      <div class="col-6 col-lg-2"><span class="text-secondary">Session</span><br>{{ meta.session_ymd or meta.date or '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">Valid rule</span><br>{{ meta.valid_rule or '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">Calculated strike</span><br><strong>{{ meta.calc_strike or '—' }}</strong></div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">Calculated price (S1)</span><br>{{ meta.calc_price_s1 if meta.calc_price_s1 is not none else '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">Pair</span><br>{{ meta.pair or '—' }}{% if meta.pair_tag is not none %} · {{ meta.pair_tag }}{% endif %}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">Spot</span><br>{{ meta.spot if meta.spot is not none else '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">ST time</span><br>{{ meta.st_time or '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">XM signal</span><br>{{ meta.xm_signal or meta.signal or '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">XM action</span><br>{{ meta.xm_signal_action or meta.direction or '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">XM time</span><br>{{ meta.xm_signal_time or '—' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">XM opposite leg</span><br>{{ meta.xm_opp_leg or '—' }}</div>
+      <div class="col-6 col-lg-3">
+        <span class="text-secondary">Validity</span><br>
+        {% if meta.is_valid is sameas true or meta.valid == 'valid' %}
+        <span class="text-success fw-semibold">VALID</span>
+        {% elif meta.is_valid is sameas false or meta.valid %}
+        <span class="text-danger fw-semibold">{{ meta.valid or 'NOT VALID' }}</span>
+        {% else %}—{% endif %}
+      </div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">Payload format</span><br>{{ meta.payload_format or 'legacy' }}</div>
+      <div class="col-6 col-lg-3"><span class="text-secondary">Rows received</span><br>1</div>
     </div>
 
     <details>
-      <summary class="small fw-semibold">View flattened signal record</summary>
+      <summary class="small fw-semibold">View complete flattened signal record</summary>
       {% if item.parse_status == 'valid_json' %}
       <pre class="payload mt-3 mb-0">{{ item | tojson(indent=2) }}</pre>
       {% else %}
