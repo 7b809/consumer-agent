@@ -25,7 +25,7 @@ The document `_id` is the received date in IST format (`YYYY-MM-DD`). Every webh
 
 - `request_count`, `valid_json_count`, `invalid_json_count`, and `total_rows_received` are incremented.
 - `last_received_at` is updated.
-- When raw storage is enabled, the complete request is appended as one element to `raw_requests`.
+- When raw storage is enabled, request metadata and the parsed payload are appended as one element to `raw_requests`.
 - When raw storage is enabled, each valid entry stores the parsed JSON value in `payload`. The original HTTP body is never persisted.
 - Invalid JSON entries store parsing status and exception type only; the invalid body is not retained.
 
