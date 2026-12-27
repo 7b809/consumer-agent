@@ -65,11 +65,11 @@ def payload_metadata(payload):
     }
 
 
-def save_webhook_request(request, raw_body, payload=None, parse_error=None):
+def save_webhook_request(request, raw_body, payload=None, parse_error=None, request_id=None):
     """Persist one complete HTTP request as one MongoDB document."""
     received_ist = current_ist()
     received_utc = received_ist.astimezone(timezone.utc)
-    request_id = str(uuid4())
+    request_id = request_id or str(uuid4())
 
     document = {
         "request_id": request_id,
@@ -172,6 +172,7 @@ async def receive_tradingview_webhook(request: Request):
                 request=request,
                 raw_body=raw_body,
                 parse_error=parse_exc,
+                request_id=request_id,
             )
         except Exception as exc:
             log_safe_error(logger, "Invalid webhook request persistence", exc, __file__)
@@ -194,6 +195,7 @@ async def receive_tradingview_webhook(request: Request):
             request=request,
             raw_body=raw_body,
             payload=payload,
+            request_id=request_id,
         )
     except Exception as exc:
         log_safe_error(logger, "TradingView webhook persistence", exc, __file__)
