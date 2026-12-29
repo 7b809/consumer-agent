@@ -304,6 +304,104 @@ def daily_api_error_collection():
     return db()[settings.MONGO_API_ERRORS_COLLECTION]
 
 
+def order_placement_collection():
+    return db()[settings.MONGO_ORDER_COLLECTION]
+
+
+def build_order_tag(metadata, row):
+    """Build DDMMYY_alert_N from the webhook session date and row index."""
+    date_value = metadata.get("date") or row.get("date") or metadata.get("session_ymd")
+    if date_value is None:
+        raise ValueError("Webhook session date is missing")
+    date_text = str(date_value).strip()
+    if len(date_text) == 8 and date_text.isdigit():
+        session_date = datetime.strptime(date_text, "%Y%m%d").date()
+    else:
+        session_date = datetime.fromisoformat(date_text[:10]).date()
+    alert_no = row.get("index", row.get("row_id"))
+    if alert_no is None or not str(alert_no).strip():
+        raise ValueError("Webhook row index/row_id is missing")
+    return f"{session_date.strftime('%d%m%y')}_{settings.SANDBOX_ORDER_TAG_PREFIX}_{alert_no}"
+
+
+def place_sandbox_order(metadata, row, request_id):
+    """Submit a Sandbox order only for a valid row with a resolved instrument."""
+    if not (row.get("is_valid") is True or str(row.get("valid") or "").strip().lower() == "valid"):
+        return {"order_status": "skipped", "order_error_code": "signal_not_valid"}
+    if row.get("status") != "success" or not row.get("instrument_key") or not row.get("trading_symbol"):
+        return {"order_status": "skipped", "order_error_code": "instrument_not_resolved"}
+    if not settings.SANDBOX_API_TOKEN.strip():
+        logger.error("Sandbox order skipped request_id=%s reason=api_token_not_configured", request_id)
+        return {"order_status": "error", "order_error_code": "sandbox_api_token_not_configured"}
+    if settings.SANDBOX_ORDER_LOT <= 0:
+        return {"order_status": "error", "order_error_code": "invalid_sandbox_order_lot"}
+
+    try:
+        tag = build_order_tag(metadata, row)
+        collection = order_placement_collection()
+        now = current_ist()
+        # Reserve tag before POST so webhook retries cannot submit a duplicate.
+        try:
+            collection.insert_one({
+                "_id": tag, "tag": tag, "request_id": request_id, "status": "pending",
+                "created_at": now.astimezone(timezone.utc), "created_at_ist": now.isoformat(),
+                "instrument_token": row["instrument_key"], "trading_symbol": row["trading_symbol"],
+                "lot": settings.SANDBOX_ORDER_LOT,
+            })
+        except Exception as exc:
+            from pymongo.errors import DuplicateKeyError
+            if isinstance(exc, DuplicateKeyError):
+                existing = collection.find_one({"_id": tag}) or {}
+                logger.warning("Sandbox duplicate order suppressed request_id=%s tag=%s status=%s",
+                               request_id, tag, existing.get("status"))
+                return {"order_status": "duplicate_suppressed", "order_tag": tag,
+                        "order_error_code": "order_tag_already_processed",
+                        "order_response": existing.get("response")}
+            raise
+
+        endpoint = settings.SANDBOX_ORDER_URL + "/api/external/v1/orders/place"
+        order_payload = {
+            "api_token": settings.SANDBOX_API_TOKEN,
+            "instrument_token": row["instrument_key"],
+            "trading_symbol": row["trading_symbol"],
+            "lot": settings.SANDBOX_ORDER_LOT,
+            "tag": tag,
+        }
+        logger.info("Sandbox order request started request_id=%s tag=%s instrument_token=%s lot=%s",
+                    request_id, tag, row["instrument_key"], settings.SANDBOX_ORDER_LOT)
+        try:
+            response = requests.post(endpoint, json=order_payload,
+                                     headers={"Accept": "application/json"},
+                                     timeout=settings.SANDBOX_ORDER_TIMEOUT_SECONDS)
+            try:
+                response_body = response.json()
+            except ValueError:
+                response_body = {"raw_text": response.text[:4000]}
+            result_status = "success" if 200 <= response.status_code < 300 else "error"
+            result = {"order_status": result_status, "order_tag": tag,
+                      "order_http_status": response.status_code, "order_response": response_body}
+            collection.update_one({"_id": tag}, {"$set": {
+                "status": result_status, "http_status": response.status_code,
+                "response": response_body, "completed_at": current_ist().astimezone(timezone.utc),
+            }})
+            logger.info("Sandbox order completed request_id=%s tag=%s status=%s http_status=%s",
+                        request_id, tag, result_status, response.status_code)
+            return result
+        except requests.RequestException as exc:
+            log_safe_error(logger, "Sandbox order HTTP request", exc, __file__)
+            error = {"order_status": "error", "order_tag": tag,
+                     "order_error_code": "sandbox_http_request_failed"}
+            collection.update_one({"_id": tag}, {"$set": {
+                "status": "error", "error_code": error["order_error_code"],
+                "error_type": type(exc).__name__,
+                "completed_at": current_ist().astimezone(timezone.utc),
+            }})
+            return error
+    except Exception as exc:
+        log_safe_error(logger, "Sandbox order placement processing", exc, __file__)
+        return {"order_status": "error", "order_error_code": "sandbox_order_processing_failed"}
+
+
 def record_api_failure(request, exception, stage, status_code=500, request_id=None):
     """Best-effort append of an API failure to one document per IST date."""
     occurred_ist = current_ist()
@@ -347,6 +445,9 @@ def connect_database():
         [("received_date", DESCENDING)],
         unique=True,
         name="unique_received_date",
+    )
+    order_placement_collection().create_index(
+        [("tag", 1)], unique=True, name="unique_sandbox_order_tag"
     )
     logger.info(
         "Daily webhook collection ready raw_payload_storage=%s",
@@ -613,6 +714,9 @@ async def receive_tradingview_webhook(request: Request):
         row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
     logger.info("Webhook option calculation request_id=%s candle_status=%s candle_timestamp=%s calc_s1=%s candle_error=%s",
                 request_id, row.get("candle_status"), row.get("candle_timestamp"), row.get("calc_s1"), row.get("candle_error_code"))
+
+    # Submit only valid rows after instrument identity has been resolved.
+    row.update(place_sandbox_order(metadata, row, request_id))
 
     try:
         saved = save_webhook_request(
