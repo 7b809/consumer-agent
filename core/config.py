@@ -24,6 +24,10 @@ class Settings:
     MONGO_WEBHOOK_COLLECTION = os.getenv("MONGO_WEBHOOK_COLLECTION", "tradingview_webhook_daily")
     MONGO_API_ERRORS_COLLECTION = os.getenv("MONGO_API_ERRORS_COLLECTION", "api_processing_errors_daily")
 
+    INSTRUMENT_SEARCH_BASE_URL = os.getenv("INSTRUMENT_SEARCH_BASE_URL", "https://ng7.up.railway.app")
+    INSTRUMENT_SEARCH_API_KEY = os.getenv("INSTRUMENT_SEARCH_API_KEY", "")
+    INSTRUMENT_SEARCH_TIMEOUT_SECONDS = float(os.getenv("INSTRUMENT_SEARCH_TIMEOUT_SECONDS", "20"))
+
     # When true, each parsed payload and its request metadata are appended to
     # the date's raw_requests array. The original HTTP body is never persisted.
     SAVE_RAW_WEBHOOK_DATA = env_bool("SAVE_RAW_WEBHOOK_DATA", True)
