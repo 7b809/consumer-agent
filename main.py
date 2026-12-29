@@ -513,7 +513,9 @@ async def receive_tradingview_webhook(request: Request):
     instrument_result = search_instrument_for_webhook(row, metadata)
     row.update(instrument_result)
     if row.get("status") == "success":
-        row.update(fetch_candle_data_for_record(row, historical=False))
+        candle_context = dict(metadata)
+        candle_context.update(row)
+        row.update(fetch_candle_data_for_record(candle_context, historical=False))
     else:
         row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
 
