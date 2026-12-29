@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pymongo import DESCENDING, MongoClient
 
+import upstox_client
+
 from core.config import settings
 from core.logger import get_logger, log_safe_error
 
