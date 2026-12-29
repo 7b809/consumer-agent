@@ -45,6 +45,41 @@ def build_instrument_search_query(calc_strike):
     return f"{strike} {parts[1]}"
 
 
+def parse_calc_option_ticker(value):
+    """Parse TradingView ticker such as NSE:NIFTY261229P25350."""
+    import re
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise ValueError("calc_option_ticker must be a string")
+    ticker = value.strip().upper()
+    match = re.fullmatch(r"(NSE|BSE):(NIFTY|SENSEX)(\\d{6})(C|P)(\\d+(?:\\.\\d+)?)", ticker)
+    if not match:
+        raise ValueError("calc_option_ticker has an unsupported format")
+    exchange, underlying, expiry_code, side_code, strike_text = match.groups()
+    strike = float(strike_text)
+    if not (strike > 0 and strike < float("inf")):
+        raise ValueError("calc_option_ticker contains an invalid strike")
+    return {"ticker": ticker, "exchange": exchange, "underlying": normalize_underlying(underlying),
+            "expiry_code": expiry_code, "option_type": "CE" if side_code == "C" else "PE",
+            "strike_price": strike}
+
+def validate_calc_option_ticker(row, metadata):
+    """Ensure ticker strike/side/underlying agree with the calculated option."""
+    parsed = parse_calc_option_ticker(row.get("calc_option_ticker"))
+    if parsed is None:
+        return None
+    query = build_instrument_search_query(row.get("calc_strike"))
+    strike_text, option_type = query.rsplit(" ", 1)
+    if parsed["option_type"] != option_type:
+        raise ValueError("calc_option_ticker option side does not match calc_strike")
+    if abs(parsed["strike_price"] - float(strike_text)) > 0.000001:
+        raise ValueError("calc_option_ticker strike does not match calc_strike")
+    symbol = metadata.get("symbol", row.get("symbol"))
+    underlying = str(symbol or "").strip().upper().split(":")[-1].strip()
+    if parsed["underlying"] != normalize_underlying(underlying):
+        raise ValueError("calc_option_ticker underlying does not match metadata.symbol")
+    return parsed
 def compact_selected_instrument(instrument):
     """Return only the instrument fields required by downstream trading workflows."""
     if not isinstance(instrument, dict):
@@ -69,11 +104,12 @@ def compact_selected_instrument(instrument):
 
 
 def search_instrument_for_webhook(row, metadata):
-    """Search Upstox and return a flat, compact instrument record."""
+    """Search Upstox and return a compact, identity-checked option record."""
     calc_strike = row.get("calc_strike")
     symbol = metadata.get("symbol", row.get("symbol"))
     try:
         query = build_instrument_search_query(calc_strike)
+        ticker_identity = validate_calc_option_ticker(row, metadata)
         underlying = str(symbol or "").strip().upper().split(":")[-1].strip()
         expected_underlying = normalize_underlying(underlying)
         if expected_underlying not in {"NIFTY", "SENSEX"}:
@@ -81,25 +117,61 @@ def search_instrument_for_webhook(row, metadata):
         api_key = settings.INSTRUMENT_SEARCH_API_KEY.strip()
         if not api_key:
             raise RuntimeError("Instrument search API key is not configured")
-        endpoint = f"{settings.INSTRUMENT_SEARCH_BASE_URL.rstrip(chr(47))}/api/upstox/search"
-        response = requests.get(endpoint, headers={"Accept": "application/json", "X-API-Key": api_key}, params={"query": query, "records": 30, "page_number": 1}, timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS)
+        endpoint = settings.INSTRUMENT_SEARCH_BASE_URL.rstrip("/") + "/api/upstox/search"
+        response = requests.get(endpoint, headers={"Accept": "application/json", "X-API-Key": api_key},
+                                params={"query": query, "records": 30, "page_number": 1},
+                                timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS)
         response.raise_for_status()
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ValueError("Instrument search returned invalid JSON") from exc
         results = payload.get("data", []) if isinstance(payload, dict) else []
         if not isinstance(results, list):
             raise ValueError("Instrument search response data is not a list")
-        selected = next((item for item in results if isinstance(item, dict) and normalize_underlying(item.get("underlying_symbol")) == expected_underlying), None)
+        expected_strike = float(query.rsplit(" ", 1)[0])
+        expected_type = query.rsplit(" ", 1)[1]
+        candidates = []
+        for item in results:
+            if not isinstance(item, dict) or normalize_underlying(item.get("underlying_symbol")) != expected_underlying:
+                continue
+            try:
+                item_strike = float(item.get("strike_price"))
+            except (TypeError, ValueError):
+                continue
+            item_type = str(item.get("instrument_type") or "").strip().upper()
+            if abs(item_strike - expected_strike) > 0.000001 or item_type != expected_type or not item.get("instrument_key"):
+                continue
+            candidates.append(item)
+        if ticker_identity:
+            def expiry_matches(item):
+                try:
+                    expiry_date = datetime.fromisoformat(str(item.get("expiry"))[:10]).date()
+                    return expiry_date.strftime("%y%m%d") == ticker_identity["expiry_code"]
+                except (TypeError, ValueError):
+                    return False
+            matched_expiry = [item for item in candidates if expiry_matches(item)]
+            if matched_expiry:
+                candidates = matched_expiry
+        selected = candidates[0] if candidates else None
         if selected is None:
-            return {"status": "not_found", "query": query, "underlying_symbol": underlying, "instrument_error_code": "instrument_not_found"}
+            return {"status": "not_found", "query": query, "underlying_symbol": underlying,
+                    "instrument_error_code": "instrument_not_found_or_identity_mismatch"}
         result = {"status": "success", "query": query, "underlying_symbol": underlying}
         result.update(compact_selected_instrument(selected))
+        if ticker_identity:
+            result.update({"calc_option_ticker": ticker_identity["ticker"],
+                           "ticker_expiry_code": ticker_identity["expiry_code"],
+                           "ticker_validation_status": "validated"})
         return result
     except requests.RequestException as exc:
         log_safe_error(logger, "Instrument search HTTP request", exc, __file__)
-        return {"status": "error", "query": locals().get("query"), "underlying_symbol": locals().get("underlying"), "instrument_error_code": "http_request_failed"}
+        return {"status": "error", "query": locals().get("query"),
+                "underlying_symbol": locals().get("underlying"), "instrument_error_code": "http_request_failed"}
     except (ValueError, RuntimeError, TypeError) as exc:
         log_safe_error(logger, "Instrument search processing", exc, __file__)
-        return {"status": "error", "query": locals().get("query"), "underlying_symbol": locals().get("underlying"), "instrument_error_code": "invalid_configuration_or_response"}
+        return {"status": "error", "query": locals().get("query"),
+                "underlying_symbol": locals().get("underlying"), "instrument_error_code": "invalid_configuration_or_response_or_ticker"}
 
 def _sdk_response_candles(response):
     """Read candle arrays from Upstox SDK model or dictionary responses."""
@@ -351,7 +423,7 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
     # webhook has a persisted search outcome, even when raw storage is disabled.
     search_snapshot = {
         key: row[key] for key in (
-            "status", "query", "underlying_symbol", "instrument_key", "trading_symbol",
+            "status", "query", "underlying_symbol", "instrument_key", "trading_symbol", "calc_option_ticker", "ticker_expiry_code", "ticker_validation_status",
             "name", "exchange", "expiry", "instrument_type", "strike_price", "lot_size",
             "underlying_key", "candle_status", "candle_timestamp", "candle_data", "calc_s1",
             "instrument_error_code", "candle_error_code",
@@ -514,12 +586,16 @@ async def receive_tradingview_webhook(request: Request):
     # an otherwise valid TradingView webhook.
     instrument_result = search_instrument_for_webhook(row, metadata)
     row.update(instrument_result)
+    logger.info("Webhook instrument resolution request_id=%s status=%s calc_strike=%s calc_option_ticker=%s instrument_key_present=%s",
+                request_id, row.get("status"), row.get("calc_strike"), row.get("calc_option_ticker"), bool(row.get("instrument_key")))
     if row.get("status") == "success":
         candle_context = dict(metadata)
         candle_context.update(row)
         row.update(fetch_candle_data_for_record(candle_context, historical=False))
     else:
         row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
+    logger.info("Webhook option calculation request_id=%s candle_status=%s candle_timestamp=%s calc_s1=%s candle_error=%s",
+                request_id, row.get("candle_status"), row.get("candle_timestamp"), row.get("calc_s1"), row.get("candle_error_code"))
 
     try:
         saved = save_webhook_request(
