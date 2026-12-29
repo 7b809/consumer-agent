@@ -217,6 +217,66 @@
   }
   .tv-dashboard .pill i { color: var(--brand); font-size: .8rem; }
 
+  /* ---------- Toolbar (sort / filter) ---------- */
+  .tv-dashboard .tv-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: .75rem;
+    padding: .75rem .85rem;
+    margin-bottom: 1rem;
+    background: var(--canvas);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  .tv-dashboard .toolbar-group {
+    display: flex;
+    flex-direction: column;
+    gap: .28rem;
+  }
+
+  .tv-dashboard .toolbar-label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    font-size: .68rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0;
+  }
+  .tv-dashboard .toolbar-label i { font-size: .78rem; color: var(--brand); }
+
+  .tv-dashboard .toolbar-select {
+    min-width: 205px;
+    font-size: .82rem;
+    font-weight: 600;
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background-color: var(--surface);
+    padding: .35rem .6rem;
+    cursor: pointer;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .tv-dashboard .toolbar-select:focus {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 .2rem rgba(37, 99, 235, .15);
+    outline: none;
+  }
+
+  .tv-dashboard .toolbar-count {
+    margin-left: auto;
+    align-self: center;
+    font-size: .76rem;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .tv-dashboard .toolbar-count strong { color: var(--ink-soft); }
+
   /* ---------- Alerts ---------- */
   .tv-dashboard .alert {
     border-radius: 12px;
@@ -293,6 +353,21 @@
   .tv-dashboard .cell-mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: .82rem;
+  }
+
+  /* ---------- Filter-empty row ---------- */
+  .tv-dashboard .filter-empty-cell {
+    text-align: center;
+    padding: 2rem 1rem !important;
+    color: var(--muted);
+    font-size: .85rem;
+    background: var(--surface) !important;
+  }
+  .tv-dashboard .filter-empty-cell i {
+    display: block;
+    font-size: 1.35rem;
+    color: var(--brand);
+    margin-bottom: .4rem;
   }
 
   /* ---------- Badges ---------- */
@@ -427,10 +502,16 @@
   }
   .tv-dashboard .empty-state .empty-sub { font-size: .82rem; }
 
+  /* hidden rows / elements must really hide (overrides any row display) */
+  .tv-dashboard [hidden] { display: none !important; }
+
   @media (max-width: 575.98px) {
     .tv-dashboard .page-title { font-size: 1.55rem; }
     .tv-dashboard .kpi-value  { font-size: 1.5rem; }
     .tv-dashboard .panel      { padding: 1rem .85rem .85rem; }
+    .tv-dashboard .toolbar-select { min-width: 100%; }
+    .tv-dashboard .toolbar-group { flex: 1 1 100%; }
+    .tv-dashboard .toolbar-count { margin-left: 0; }
   }
 </style>
 
@@ -540,8 +621,38 @@
     {% endif %}
 
     {% if webhooks %}
+    <!-- ---------- Toolbar: sort + logic filter (applies client-side) ---------- -->
+    <div class="tv-toolbar" role="group" aria-label="Table sort and filter controls">
+      <div class="toolbar-group">
+        <label class="toolbar-label" for="tvSortSelect">
+          <i class="bi bi-sort-down-alt"></i> Sort order
+        </label>
+        <select id="tvSortSelect" class="toolbar-select" aria-label="Sort rows">
+          <option value="time-asc" selected>Oldest → Newest (default)</option>
+          <option value="time-desc">Newest → Oldest</option>
+          <option value="strike-asc">Strike: Low → High</option>
+          <option value="strike-desc">Strike: High → Low</option>
+        </select>
+      </div>
+
+      <div class="toolbar-group">
+        <label class="toolbar-label" for="tvValidFilter">
+          <i class="bi bi-funnel"></i> Validity filter
+        </label>
+        <select id="tvValidFilter" class="toolbar-select" aria-label="Filter rows by validity">
+          <option value="all" selected>All rows</option>
+          <option value="valid">Valid only</option>
+          <option value="invalid">Not valid only</option>
+        </select>
+      </div>
+
+      <span class="toolbar-count" id="tvRowCount">
+        Showing <strong>{{ webhooks|length }}</strong> of <strong>{{ webhooks|length }}</strong> rows
+      </span>
+    </div>
+
     <div class="table-wrap">
-      <table class="table signal-table align-middle mb-0">
+      <table class="table signal-table align-middle mb-0" data-date="{{ selected_date }}">
         <thead>
           <tr>
             <th scope="col">#</th>
@@ -566,8 +677,14 @@
         </thead>
         <tbody>
           {% for item in webhooks %}
-          <tr>
-            <th scope="row">{{ loop.index }}</th>
+          <tr
+            data-idx="{{ loop.index }}"
+            data-ts="{{ item.candle_timestamp or '' }}"
+            data-st="{{ item.st_time or '' }}"
+            data-strike="{{ item.calc_strike or '' }}"
+            data-valid="{% if item.is_valid is sameas true or item.valid == 'valid' %}valid{% elif item.is_valid is sameas false or item.valid %}invalid{% else %}unknown{% endif %}"
+          >
+            <th scope="row" data-row-num>{{ loop.index }}</th>
 
             <td>
               {% if p1_column and item.get(p1_column) is not none %}
@@ -674,6 +791,14 @@
             </td>
           </tr>
           {% endfor %}
+
+          <!-- Shown only when the active filter hides every row -->
+          <tr id="tvFilterEmptyRow" hidden>
+            <td class="filter-empty-cell" colspan="18">
+              <i class="bi bi-funnel"></i>
+              No signal rows match the current filter.
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -696,6 +821,136 @@
 </div>
 
 <script>
+  /* ================================================================
+     1) TABLE SORT + FILTER
+        - Default sort: oldest -> newest (by candle timestamp,
+          falling back to ST time on the selected date).
+        - Rows are sorted/filtered purely on the client, so no extra
+          request is made when the user changes the controls.
+     ================================================================ */
+  (function () {
+    var root = document.querySelector('.tv-dashboard');
+    if (!root) return;
+
+    var table = root.querySelector('.signal-table');
+    if (!table) return;
+
+    var tbody = table.querySelector('tbody');
+    if (!tbody) return;
+
+    var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr[data-idx]'));
+    if (!rows.length) return;
+
+    var sortSelect   = document.getElementById('tvSortSelect');
+    var validFilter  = document.getElementById('tvValidFilter');
+    var countEl      = document.getElementById('tvRowCount');
+    var emptyRow     = document.getElementById('tvFilterEmptyRow');
+    var selectedDate = table.getAttribute('data-date') || '';
+
+    /* --- Timestamp of a row, in ms. null when unknown. --- */
+    function rowTimestamp(row) {
+      var raw = row.getAttribute('data-ts') || '';
+      if (!raw) {
+        var st = row.getAttribute('data-st') || '';
+        if (st) raw = selectedDate + 'T' + st;
+      }
+      if (!raw) return null;
+
+      // Force IST when the string carries no timezone (ST time fallback).
+      if (!/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) raw += '+05:30';
+
+      var t = Date.parse(raw);
+      return isNaN(t) ? null : t;
+    }
+
+    /* --- First numeric token of a string, e.g. "25250_PE" -> 25250 --- */
+    function toNumber(value) {
+      if (value === null || value === undefined) return null;
+      var m = String(value).match(/-?\d+(?:\.\d+)?/);
+      return m ? parseFloat(m[0]) : null;
+    }
+
+    /* --- Generic comparator: nulls always last, stable tie-break --- */
+    function compareValues(a, b, dir) {
+      if (a === null && b === null) return 0;
+      if (a === null) return 1;
+      if (b === null) return -1;
+      if (a === b) return 0;
+      return (a < b ? -1 : 1) * dir;
+    }
+
+    function sortRows() {
+      var mode = sortSelect ? sortSelect.value : 'time-asc';
+      var dir  = (mode === 'time-desc' || mode === 'strike-desc') ? -1 : 1;
+      var isStrikeSort = mode.indexOf('strike') === 0;
+
+      var sorted = rows.slice().sort(function (a, b) {
+        var va = isStrikeSort
+          ? toNumber(a.getAttribute('data-strike'))
+          : rowTimestamp(a);
+        var vb = isStrikeSort
+          ? toNumber(b.getAttribute('data-strike'))
+          : rowTimestamp(b);
+
+        var cmp = compareValues(va, vb, dir);
+        if (cmp !== 0) return cmp;
+
+        // Equal keys -> keep the original ingestion order (reversed for desc).
+        var ia = parseInt(a.getAttribute('data-idx'), 10) || 0;
+        var ib = parseInt(b.getAttribute('data-idx'), 10) || 0;
+        return (ia - ib) * dir;
+      });
+
+      sorted.forEach(function (row) { tbody.appendChild(row); });
+      if (emptyRow) tbody.appendChild(emptyRow); // keep the empty row last
+
+      rows = sorted;
+    }
+
+    function applyFilter() {
+      var mode = validFilter ? validFilter.value : 'all';
+      var visible = 0;
+
+      rows.forEach(function (row) {
+        var isValid = row.getAttribute('data-valid') === 'valid';
+        var show =
+          mode === 'all' ||
+          (mode === 'valid' && isValid) ||
+          (mode === 'invalid' && !isValid);
+
+        row.hidden = !show;
+
+        if (show) {
+          visible += 1;
+          var numCell = row.querySelector('[data-row-num]');
+          if (numCell) numCell.textContent = visible;
+        }
+      });
+
+      if (emptyRow) emptyRow.hidden = visible !== 0;
+
+      if (countEl) {
+        countEl.innerHTML =
+          'Showing <strong>' + visible + '</strong> of <strong>' +
+          rows.length + '</strong> row' + (rows.length === 1 ? '' : 's');
+      }
+    }
+
+    function refresh() {
+      sortRows();
+      applyFilter();
+    }
+
+    if (sortSelect)  sortSelect.addEventListener('change', refresh);
+    if (validFilter) validFilter.addEventListener('change', applyFilter);
+
+    // Apply the default "oldest -> newest" order on first paint.
+    refresh();
+  })();
+
+  /* ================================================================
+     2) COPY JSON PAYLOAD
+     ================================================================ */
   (function () {
     document.querySelectorAll('.tv-dashboard [data-copy]').forEach(function (btn) {
       btn.addEventListener('click', function () {
