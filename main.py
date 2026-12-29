@@ -360,17 +360,11 @@ def _update_daily_order(collection, trading_date, tag, fields):
 
 
 def place_sandbox_order(metadata, row, request_id):
-    """Submit a valid resolved signal; persist orders in one document per trading date."""
+    """Persist an eligible signal and submit it only when explicitly enabled."""
     if not (row.get("is_valid") is True or str(row.get("valid") or "").strip().lower() == "valid"):
         return {"order_status": "skipped", "order_error_code": "signal_not_valid"}
     if row.get("status") != "success" or not row.get("instrument_key") or not row.get("trading_symbol"):
         return {"order_status": "skipped", "order_error_code": "instrument_not_resolved"}
-    if not settings.SANDBOX_API_TOKEN.strip():
-        logger.error("Sandbox order skipped request_id=%s reason=api_token_not_configured", request_id)
-        return {"order_status": "error", "order_error_code": "sandbox_api_token_not_configured"}
-    if settings.SANDBOX_ORDER_LOT <= 0:
-        logger.error("Sandbox order skipped request_id=%s reason=invalid_lot", request_id)
-        return {"order_status": "error", "order_error_code": "invalid_sandbox_order_lot"}
 
     tag = None
     trading_date = None
@@ -380,21 +374,32 @@ def place_sandbox_order(metadata, row, request_id):
         tag = build_order_tag(metadata, row)
         collection = order_placement_collection()
         now = current_ist()
+
+        # Reserve the unique tag before deciding whether to call the external API.
+        # Disabled decisions are persisted too, but never trigger an HTTP request.
+        is_enabled = settings.SANDBOX_ORDERS_ENABLED is True
+        initial_status = "pending" if is_enabled else "disabled"
         order_record = {
             "tag": tag,
             "request_id": request_id,
             "instrument_token": row["instrument_key"],
             "trading_symbol": row["trading_symbol"],
             "lot": settings.SANDBOX_ORDER_LOT,
-            "status": "pending",
+            "status": initial_status,
             "created_at": now.astimezone(timezone.utc),
             "created_at_ist": now.isoformat(),
         }
+        if not is_enabled:
+            order_record.update({
+                "reason": "sandbox_orders_disabled",
+                "response": {
+                    "message": "Sandbox order was not submitted because SANDBOX_ORDERS_ENABLED is false."
+                },
+                "completed_at": now.astimezone(timezone.utc),
+            })
 
-        # Atomic array predicate prevents a duplicate tag inside the daily document.
-        # A duplicate-key race on _id is also handled by checking the stored array.
         try:
-            collection.update_one(
+            result = collection.update_one(
                 {"_id": trading_date, "orders.tag": {"$ne": tag}},
                 {
                     "$setOnInsert": {
@@ -415,7 +420,7 @@ def place_sandbox_order(metadata, row, request_id):
             if existing is None:
                 raise
             logger.warning(
-                "Sandbox duplicate order suppressed request_id=%s date=%s tag=%s status=%s",
+                "Sandbox order duplicate suppressed request_id=%s date=%s tag=%s status=%s",
                 request_id, trading_date, tag, existing.get("status"),
             )
             return {
@@ -426,12 +431,10 @@ def place_sandbox_order(metadata, row, request_id):
                 "order_http_status": existing.get("http_status"),
             }
 
-        # The update may match zero rows when the tag already exists in the
-        # current daily document (without an upsert duplicate-key race).
         existing = _find_existing_order(collection, trading_date, tag)
         if existing and existing.get("request_id") != request_id:
             logger.warning(
-                "Sandbox duplicate order suppressed request_id=%s date=%s tag=%s status=%s",
+                "Sandbox order duplicate suppressed request_id=%s date=%s tag=%s status=%s",
                 request_id, trading_date, tag, existing.get("status"),
             )
             return {
@@ -441,6 +444,40 @@ def place_sandbox_order(metadata, row, request_id):
                 "order_response": existing.get("response"),
                 "order_http_status": existing.get("http_status"),
             }
+
+        if not is_enabled:
+            logger.info(
+                "Sandbox order not submitted request_id=%s date=%s tag=%s reason=feature_disabled",
+                request_id, trading_date, tag,
+            )
+            return {
+                "order_status": "disabled",
+                "order_tag": tag,
+                "order_error_code": "sandbox_orders_disabled",
+                "order_response": order_record["response"],
+            }
+
+        if not settings.SANDBOX_API_TOKEN.strip():
+            error_code = "sandbox_api_token_not_configured"
+            logger.error("Sandbox order not submitted request_id=%s date=%s tag=%s reason=%s",
+                         request_id, trading_date, tag, error_code)
+            _update_daily_order(collection, trading_date, tag, {
+                "status": "error", "error_code": error_code,
+                "response": {"message": "Sandbox API token is not configured."},
+                "completed_at": current_ist().astimezone(timezone.utc),
+            })
+            return {"order_status": "error", "order_tag": tag, "order_error_code": error_code}
+
+        if settings.SANDBOX_ORDER_LOT <= 0:
+            error_code = "invalid_sandbox_order_lot"
+            logger.error("Sandbox order not submitted request_id=%s date=%s tag=%s reason=%s",
+                         request_id, trading_date, tag, error_code)
+            _update_daily_order(collection, trading_date, tag, {
+                "status": "error", "error_code": error_code,
+                "response": {"message": "SANDBOX_ORDER_LOT must be greater than zero."},
+                "completed_at": current_ist().astimezone(timezone.utc),
+            })
+            return {"order_status": "error", "order_tag": tag, "order_error_code": error_code}
 
         endpoint = settings.SANDBOX_ORDER_URL + "/api/external/v1/orders/place"
         order_payload = {
@@ -466,15 +503,12 @@ def place_sandbox_order(metadata, row, request_id):
             except ValueError:
                 response_body = {"raw_text": response.text[:4000]}
             result_status = "success" if 200 <= response.status_code < 300 else "error"
-            _update_daily_order(
-                collection, trading_date, tag,
-                {
-                    "status": result_status,
-                    "http_status": response.status_code,
-                    "response": response_body,
-                    "completed_at": current_ist().astimezone(timezone.utc),
-                },
-            )
+            _update_daily_order(collection, trading_date, tag, {
+                "status": result_status,
+                "http_status": response.status_code,
+                "response": response_body,
+                "completed_at": current_ist().astimezone(timezone.utc),
+            })
             logger.info(
                 "Sandbox order completed request_id=%s date=%s tag=%s status=%s http_status=%s",
                 request_id, trading_date, tag, result_status, response.status_code,
@@ -488,19 +522,17 @@ def place_sandbox_order(metadata, row, request_id):
         except requests.RequestException as exc:
             log_safe_error(logger, "Sandbox order HTTP request", exc, __file__)
             error_code = "sandbox_http_request_failed"
-            _update_daily_order(
-                collection, trading_date, tag,
-                {
-                    "status": "error",
-                    "error_code": error_code,
-                    "error_type": type(exc).__name__,
-                    "completed_at": current_ist().astimezone(timezone.utc),
-                },
-            )
+            _update_daily_order(collection, trading_date, tag, {
+                "status": "error",
+                "error_code": error_code,
+                "error_type": type(exc).__name__,
+                "response": {"message": "Sandbox HTTP request failed.", "exception_type": type(exc).__name__},
+                "completed_at": current_ist().astimezone(timezone.utc),
+            })
             return {"order_status": "error", "order_tag": tag, "order_error_code": error_code}
     except Exception as exc:
         log_safe_error(logger, "Sandbox order placement processing", exc, __file__)
-        # Order placement is deliberately isolated from webhook ingestion.
+        # Order placement is best-effort and must not interrupt webhook processing.
         result = {"order_status": "error", "order_error_code": "sandbox_order_processing_failed"}
         if tag:
             result["order_tag"] = tag
