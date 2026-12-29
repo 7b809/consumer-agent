@@ -143,3 +143,36 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 ## Historical data and collection configuration
 
 Existing daily documents and historical records are left untouched. The application does not rewrite or delete prior records. Set `MONGO_WEBHOOK_COLLECTION` and `MONGO_API_ERRORS_COLLECTION` in the deployment environment (Railway Variables) to select the collections; no collection names need to be edited in Python source. The `.env.example` file lists the supported variable names and defaults.
+
+
+## Backfill instrument search for historical webhook records
+
+The script `scripts/backfill_instrument_search.py` adds an `instrument_search`
+object to each existing entry in `raw_requests` that does not already have one.
+It reads the original `calc_strike` and `symbol`, calls the configured Upstox
+instrument search API, selects the first result matching the underlying index,
+and updates only that array element. All other fields and daily documents remain
+unchanged.
+
+Run a dry-run first (no API calls and no database writes):
+
+```bash
+python scripts/backfill_instrument_search.py
+```
+
+Apply to all historical daily documents:
+
+```bash
+python scripts/backfill_instrument_search.py --apply
+```
+
+Limit to one IST date:
+
+```bash
+python scripts/backfill_instrument_search.py --date 2026-12-29 --apply
+```
+
+Existing successful and `not_found` results are skipped. Records with status
+`error` are also skipped by default; use `--retry-errors` to retry them.
+Records missing `symbol` or `calc_strike` are skipped and reported. The script
+requires the same MongoDB and instrument-search environment variables as the app.
