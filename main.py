@@ -308,24 +308,59 @@ def order_placement_collection():
     return db()[settings.MONGO_ORDER_COLLECTION]
 
 
-def build_order_tag(metadata, row):
-    """Build DDMMYY_alert_N from the webhook session date and row index."""
+def order_trading_date(metadata, row):
+    """Return the ISO trading date used as the daily order document key."""
     date_value = metadata.get("date") or row.get("date") or metadata.get("session_ymd")
     if date_value is None:
-        raise ValueError("Webhook session date is missing")
+        raise ValueError("Webhook trading date is missing")
     date_text = str(date_value).strip()
     if len(date_text) == 8 and date_text.isdigit():
-        session_date = datetime.strptime(date_text, "%Y%m%d").date()
-    else:
-        session_date = datetime.fromisoformat(date_text[:10]).date()
+        return datetime.strptime(date_text, "%Y%m%d").date().isoformat()
+    return datetime.fromisoformat(date_text[:10]).date().isoformat()
+
+
+def build_order_tag(metadata, row):
+    """Build DDMMYY_alert_N from the webhook session date and row index."""
+    trading_date = datetime.fromisoformat(order_trading_date(metadata, row)).date()
     alert_no = row.get("index", row.get("row_id"))
     if alert_no is None or not str(alert_no).strip():
         raise ValueError("Webhook row index/row_id is missing")
-    return f"{session_date.strftime('%d%m%y')}_{settings.SANDBOX_ORDER_TAG_PREFIX}_{alert_no}"
+    return f"{trading_date.strftime('%d%m%y')}_{settings.SANDBOX_ORDER_TAG_PREFIX}_{alert_no}"
+
+
+def _find_existing_order(collection, trading_date, tag):
+    """Check the daily array and legacy per-order documents during migration."""
+    daily = collection.find_one(
+        {"_id": trading_date, "orders.tag": tag},
+        {"orders.$": 1},
+    )
+    if daily and daily.get("orders"):
+        return daily["orders"][0]
+    # Compatibility with records created by the previous per-order schema.
+    legacy = collection.find_one({"_id": tag})
+    if legacy:
+        return legacy
+    return None
+
+
+def _update_daily_order(collection, trading_date, tag, fields):
+    """Best-effort update of one order embedded in its trading-date document."""
+    try:
+        result = collection.update_one(
+            {"_id": trading_date, "orders.tag": tag},
+            {"$set": {f"orders.$.{key}": value for key, value in fields.items()}},
+        )
+        if result.matched_count == 0:
+            logger.warning("Sandbox order status update missed trading_date=%s tag=%s", trading_date, tag)
+            return False
+        return True
+    except Exception as exc:
+        log_safe_error(logger, "Sandbox daily order status persistence", exc, __file__)
+        return False
 
 
 def place_sandbox_order(metadata, row, request_id):
-    """Submit a Sandbox order only for a valid row with a resolved instrument."""
+    """Submit a valid resolved signal; persist orders in one document per trading date."""
     if not (row.get("is_valid") is True or str(row.get("valid") or "").strip().lower() == "valid"):
         return {"order_status": "skipped", "order_error_code": "signal_not_valid"}
     if row.get("status") != "success" or not row.get("instrument_key") or not row.get("trading_symbol"):
@@ -334,30 +369,78 @@ def place_sandbox_order(metadata, row, request_id):
         logger.error("Sandbox order skipped request_id=%s reason=api_token_not_configured", request_id)
         return {"order_status": "error", "order_error_code": "sandbox_api_token_not_configured"}
     if settings.SANDBOX_ORDER_LOT <= 0:
+        logger.error("Sandbox order skipped request_id=%s reason=invalid_lot", request_id)
         return {"order_status": "error", "order_error_code": "invalid_sandbox_order_lot"}
 
+    tag = None
+    trading_date = None
+    collection = None
     try:
+        trading_date = order_trading_date(metadata, row)
         tag = build_order_tag(metadata, row)
         collection = order_placement_collection()
         now = current_ist()
-        # Reserve tag before POST so webhook retries cannot submit a duplicate.
+        order_record = {
+            "tag": tag,
+            "request_id": request_id,
+            "instrument_token": row["instrument_key"],
+            "trading_symbol": row["trading_symbol"],
+            "lot": settings.SANDBOX_ORDER_LOT,
+            "status": "pending",
+            "created_at": now.astimezone(timezone.utc),
+            "created_at_ist": now.isoformat(),
+        }
+
+        # Atomic array predicate prevents a duplicate tag inside the daily document.
+        # A duplicate-key race on _id is also handled by checking the stored array.
         try:
-            collection.insert_one({
-                "_id": tag, "tag": tag, "request_id": request_id, "status": "pending",
-                "created_at": now.astimezone(timezone.utc), "created_at_ist": now.isoformat(),
-                "instrument_token": row["instrument_key"], "trading_symbol": row["trading_symbol"],
-                "lot": settings.SANDBOX_ORDER_LOT,
-            })
-        except Exception as exc:
+            collection.update_one(
+                {"_id": trading_date, "orders.tag": {"$ne": tag}},
+                {
+                    "$setOnInsert": {
+                        "trading_date": trading_date,
+                        "created_at": now.astimezone(timezone.utc),
+                    },
+                    "$push": {"orders": order_record},
+                    "$inc": {"order_count": 1},
+                    "$set": {"updated_at": now.astimezone(timezone.utc)},
+                },
+                upsert=True,
+            )
+        except Exception as reserve_exc:
             from pymongo.errors import DuplicateKeyError
-            if isinstance(exc, DuplicateKeyError):
-                existing = collection.find_one({"_id": tag}) or {}
-                logger.warning("Sandbox duplicate order suppressed request_id=%s tag=%s status=%s",
-                               request_id, tag, existing.get("status"))
-                return {"order_status": "duplicate_suppressed", "order_tag": tag,
-                        "order_error_code": "order_tag_already_processed",
-                        "order_response": existing.get("response")}
-            raise
+            if not isinstance(reserve_exc, DuplicateKeyError):
+                raise
+            existing = _find_existing_order(collection, trading_date, tag)
+            if existing is None:
+                raise
+            logger.warning(
+                "Sandbox duplicate order suppressed request_id=%s date=%s tag=%s status=%s",
+                request_id, trading_date, tag, existing.get("status"),
+            )
+            return {
+                "order_status": "duplicate_suppressed",
+                "order_tag": tag,
+                "order_error_code": "order_tag_already_processed",
+                "order_response": existing.get("response"),
+                "order_http_status": existing.get("http_status"),
+            }
+
+        # The update may match zero rows when the tag already exists in the
+        # current daily document (without an upsert duplicate-key race).
+        existing = _find_existing_order(collection, trading_date, tag)
+        if existing and existing.get("request_id") != request_id:
+            logger.warning(
+                "Sandbox duplicate order suppressed request_id=%s date=%s tag=%s status=%s",
+                request_id, trading_date, tag, existing.get("status"),
+            )
+            return {
+                "order_status": "duplicate_suppressed",
+                "order_tag": tag,
+                "order_error_code": "order_tag_already_processed",
+                "order_response": existing.get("response"),
+                "order_http_status": existing.get("http_status"),
+            }
 
         endpoint = settings.SANDBOX_ORDER_URL + "/api/external/v1/orders/place"
         order_payload = {
@@ -367,40 +450,61 @@ def place_sandbox_order(metadata, row, request_id):
             "lot": settings.SANDBOX_ORDER_LOT,
             "tag": tag,
         }
-        logger.info("Sandbox order request started request_id=%s tag=%s instrument_token=%s lot=%s",
-                    request_id, tag, row["instrument_key"], settings.SANDBOX_ORDER_LOT)
+        logger.info(
+            "Sandbox order request started request_id=%s date=%s tag=%s instrument_token=%s lot=%s",
+            request_id, trading_date, tag, row["instrument_key"], settings.SANDBOX_ORDER_LOT,
+        )
         try:
-            response = requests.post(endpoint, json=order_payload,
-                                     headers={"Accept": "application/json"},
-                                     timeout=settings.SANDBOX_ORDER_TIMEOUT_SECONDS)
+            response = requests.post(
+                endpoint,
+                json=order_payload,
+                headers={"Accept": "application/json"},
+                timeout=settings.SANDBOX_ORDER_TIMEOUT_SECONDS,
+            )
             try:
                 response_body = response.json()
             except ValueError:
                 response_body = {"raw_text": response.text[:4000]}
             result_status = "success" if 200 <= response.status_code < 300 else "error"
-            result = {"order_status": result_status, "order_tag": tag,
-                      "order_http_status": response.status_code, "order_response": response_body}
-            collection.update_one({"_id": tag}, {"$set": {
-                "status": result_status, "http_status": response.status_code,
-                "response": response_body, "completed_at": current_ist().astimezone(timezone.utc),
-            }})
-            logger.info("Sandbox order completed request_id=%s tag=%s status=%s http_status=%s",
-                        request_id, tag, result_status, response.status_code)
-            return result
+            _update_daily_order(
+                collection, trading_date, tag,
+                {
+                    "status": result_status,
+                    "http_status": response.status_code,
+                    "response": response_body,
+                    "completed_at": current_ist().astimezone(timezone.utc),
+                },
+            )
+            logger.info(
+                "Sandbox order completed request_id=%s date=%s tag=%s status=%s http_status=%s",
+                request_id, trading_date, tag, result_status, response.status_code,
+            )
+            return {
+                "order_status": result_status,
+                "order_tag": tag,
+                "order_http_status": response.status_code,
+                "order_response": response_body,
+            }
         except requests.RequestException as exc:
             log_safe_error(logger, "Sandbox order HTTP request", exc, __file__)
-            error = {"order_status": "error", "order_tag": tag,
-                     "order_error_code": "sandbox_http_request_failed"}
-            collection.update_one({"_id": tag}, {"$set": {
-                "status": "error", "error_code": error["order_error_code"],
-                "error_type": type(exc).__name__,
-                "completed_at": current_ist().astimezone(timezone.utc),
-            }})
-            return error
+            error_code = "sandbox_http_request_failed"
+            _update_daily_order(
+                collection, trading_date, tag,
+                {
+                    "status": "error",
+                    "error_code": error_code,
+                    "error_type": type(exc).__name__,
+                    "completed_at": current_ist().astimezone(timezone.utc),
+                },
+            )
+            return {"order_status": "error", "order_tag": tag, "order_error_code": error_code}
     except Exception as exc:
         log_safe_error(logger, "Sandbox order placement processing", exc, __file__)
-        return {"order_status": "error", "order_error_code": "sandbox_order_processing_failed"}
-
+        # Order placement is deliberately isolated from webhook ingestion.
+        result = {"order_status": "error", "order_error_code": "sandbox_order_processing_failed"}
+        if tag:
+            result["order_tag"] = tag
+        return result
 
 def record_api_failure(request, exception, stage, status_code=500, request_id=None):
     """Best-effort append of an API failure to one document per IST date."""
@@ -446,8 +550,10 @@ def connect_database():
         unique=True,
         name="unique_received_date",
     )
+    # Unique multikey index protects a tag from being stored in two daily docs.
+    # Sparse keeps pre-migration legacy per-order documents index-compatible.
     order_placement_collection().create_index(
-        [("tag", 1)], unique=True, name="unique_sandbox_order_tag"
+        [("orders.tag", 1)], unique=True, sparse=True, name="unique_daily_sandbox_order_tag"
     )
     logger.info(
         "Daily webhook collection ready raw_payload_storage=%s",
@@ -835,6 +941,29 @@ def dashboard(
         "raw_payload_storage_enabled",
         settings.SAVE_RAW_WEBHOOK_DATA,
     )
+
+    # Join the selected date's order records back onto webhook rows for display.
+    try:
+        daily_orders_doc = order_placement_collection().find_one(
+            {"_id": selected_date},
+            {"orders": 1},
+        ) or {}
+        orders_by_tag = {
+            item.get("tag"): item
+            for item in daily_orders_doc.get("orders", [])
+            if isinstance(item, dict) and item.get("tag")
+        }
+        for item in dashboard_requests:
+            order = orders_by_tag.get(item.get("order_tag"))
+            if order:
+                item["order_status"] = order.get("status", item.get("order_status"))
+                item["order_http_status"] = order.get("http_status", item.get("order_http_status"))
+                item["order_response"] = order.get("response", item.get("order_response"))
+                item["order_tag"] = order.get("tag", item.get("order_tag"))
+                item["order_error_code"] = order.get("error_code", item.get("order_error_code"))
+    except Exception as exc:
+        log_safe_error(logger, "Dashboard daily order lookup", exc, __file__)
+        # Dashboard rendering must remain available if the order collection is unavailable.
 
     logger.info(
         "Daily webhook dashboard viewed date=%s request_count=%s raw_saved=%s",
