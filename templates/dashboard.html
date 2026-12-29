@@ -581,7 +581,9 @@
 
             <td class="cell-mono">
               {{ item.calc_option_ticker or '—' }}
-              {% if item.ticker_validation_status == 'validated' %}<span class="badge-soft badge-valid ms-1">checked</span>{% endif %}
+              {% if item.ticker_validation_status == 'validated' %}<span class="badge-soft badge-valid ms-1">ticker + expiry checked</span>
+              {% elif item.ticker_validation_status == 'metadata_unavailable' %}<span class="badge-soft badge-neutral ms-1">expiry not supplied</span>
+              {% elif item.ticker_validation_status == 'mismatch' %}<span class="badge-soft badge-invalid ms-1">expiry mismatch</span>{% endif %}
             </td>
 
             <td class="cell-mono">{{ item.trading_symbol or '—' }}</td>
