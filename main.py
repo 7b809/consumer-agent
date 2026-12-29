@@ -1,4 +1,6 @@
 import json
+import os
+import requests
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -15,6 +17,114 @@ from core.logger import get_logger, log_safe_error
 
 logger = get_logger(__file__)
 IST = ZoneInfo("Asia/Kolkata")
+
+
+def normalize_underlying(value):
+    """Normalize TradingView and Upstox index names for safe matching."""
+    normalized = "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+    aliases = {
+        "NIFTY50": "NIFTY",
+        "NIFTY": "NIFTY",
+        "SENSEX": "SENSEX",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def build_instrument_search_query(calc_strike):
+    """Convert values such as 25400_CE into the search API query 25400 CE."""
+    if not isinstance(calc_strike, str):
+        raise ValueError("calc_strike is missing or invalid")
+    value = calc_strike.strip().upper()
+    parts = value.rsplit("_", 1)
+    if len(parts) != 2 or parts[1] not in {"CE", "PE"}:
+        raise ValueError("calc_strike must use STRIKE_CE or STRIKE_PE format")
+    strike = parts[0].strip()
+    if not strike or not strike.replace(".", "", 1).isdigit():
+        raise ValueError("calc_strike contains an invalid strike")
+    return f"{strike} {parts[1]}"
+
+
+def search_instrument_for_webhook(row, metadata):
+    """Search Upstox instruments and retain only the first matching underlying."""
+    calc_strike = row.get("calc_strike")
+    symbol = metadata.get("symbol", row.get("symbol"))
+    try:
+        query = build_instrument_search_query(calc_strike)
+        symbol_text = str(symbol or "").strip().upper()
+        underlying = symbol_text.split(":")[-1].strip()
+        expected_underlying = normalize_underlying(underlying)
+        if expected_underlying not in {"NIFTY", "SENSEX"}:
+            return {
+                "status": "error",
+                "query": query,
+                "underlying_symbol": underlying or None,
+                "error_code": "unsupported_underlying",
+            }
+
+        api_key = os.getenv("INSTRUMENT_SEARCH_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError("Instrument search API key is not configured")
+
+        base_url = os.getenv(
+            "INSTRUMENT_SEARCH_BASE_URL",
+            "https://ng7.up.railway.app",
+        ).rstrip("/")
+        endpoint = f"{base_url}/api/upstox/search"
+        response = requests.get(
+            endpoint,
+            headers={
+                "Accept": "application/json",
+                "X-API-Key": api_key,
+            },
+            params={"query": query, "records": 30, "page_number": 1},
+            timeout=float(os.getenv("INSTRUMENT_SEARCH_TIMEOUT_SECONDS", "20")),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        results = payload.get("data", []) if isinstance(payload, dict) else []
+        if not isinstance(results, list):
+            raise ValueError("Instrument search response data is not a list")
+
+        selected = next(
+            (
+                item for item in results
+                if isinstance(item, dict)
+                and normalize_underlying(item.get("underlying_symbol")) == expected_underlying
+            ),
+            None,
+        )
+        if selected is None:
+            return {
+                "status": "not_found",
+                "query": query,
+                "underlying_symbol": underlying,
+                "selected_instrument": None,
+            }
+
+        return {
+            "status": "success",
+            "query": query,
+            "underlying_symbol": underlying,
+            "selected_instrument": selected,
+        }
+    except requests.RequestException as exc:
+        log_safe_error(logger, "Instrument search HTTP request", exc, __file__)
+        return {
+            "status": "error",
+            "query": locals().get("query"),
+            "underlying_symbol": locals().get("underlying"),
+            "error_code": "http_request_failed",
+        }
+    except (ValueError, RuntimeError, TypeError) as exc:
+        log_safe_error(logger, "Instrument search processing", exc, __file__)
+        return {
+            "status": "error",
+            "query": locals().get("query"),
+            "underlying_symbol": locals().get("underlying"),
+            "error_code": "invalid_configuration_or_response",
+        }
+
+
 client = None
 
 
@@ -171,8 +281,20 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
         },
         "$inc": {"request_count": 1, "valid_json_count": 1, "total_rows_received": 1},
     }
+    # Keep instrument resolution independently of raw payload storage so every
+    # webhook has a persisted search outcome, even when raw storage is disabled.
+    update["$push"] = {
+        "instrument_searches": {
+            "request_id": request_id,
+            "received_at": received_utc,
+            "received_at_ist": received_ist.isoformat(),
+            "symbol": metadata.get("symbol", row.get("symbol")),
+            "calc_strike": row.get("calc_strike"),
+            "instrument_search": row.get("instrument_search"),
+        }
+    }
     if settings.SAVE_RAW_WEBHOOK_DATA:
-        update["$push"] = {"raw_requests": request_entry}
+        update["$push"]["raw_requests"] = request_entry
 
     daily_webhook_collection().update_one({"_id": received_date}, update, upsert=True)
     logger.info(
@@ -215,7 +337,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="3.4.0",
+    version="3.5.0",
     lifespan=lifespan,
 )
 
@@ -315,6 +437,10 @@ async def receive_tradingview_webhook(request: Request):
             raise HTTPException(status_code=503, detail="Webhook storage unavailable") from None
         logger.warning("Webhook rejected request_id=%s stage=%s", request_id, validation_stage)
         raise HTTPException(status_code=422, detail=str(validation_error))
+
+    # Search is deliberately best-effort: a lookup failure must never discard
+    # an otherwise valid TradingView webhook.
+    row["instrument_search"] = search_instrument_for_webhook(row, metadata)
 
     try:
         saved = save_webhook_request(
