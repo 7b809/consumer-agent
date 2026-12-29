@@ -547,6 +547,13 @@
             <th scope="col">#</th>
             <th scope="col">{{ p1_column_label }}</th>
             <th scope="col">Calc Strike</th>
+            <th scope="col">Option Ticker</th>
+            <th scope="col">Upstox Trading Symbol</th>
+            <th scope="col">Instrument Key</th>
+            <th scope="col">Candle Status</th>
+            <th scope="col">Option Candle (O/H/L/C)</th>
+            <th scope="col">Candle Timestamp</th>
+            <th scope="col">Backend Calculated S1</th>
             <th scope="col">Calc Price (S1)</th>
             <th scope="col">Pair</th>
             <th scope="col">Spot</th>
@@ -571,6 +578,22 @@
             </td>
 
             <td class="cell-strong cell-mono">{{ item.calc_strike or '—' }}</td>
+
+            <td class="cell-mono">
+              {{ item.calc_option_ticker or '—' }}
+              {% if item.ticker_validation_status == 'validated' %}<span class="badge-soft badge-valid ms-1">checked</span>{% endif %}
+            </td>
+
+            <td class="cell-mono">{{ item.trading_symbol or '—' }}</td>
+            <td class="cell-mono">{{ item.instrument_key or '—' }}</td>
+            <td>
+              {% if item.candle_status == 'success' %}<span class="badge-soft badge-valid">success</span>
+              {% elif item.candle_status %}<span class="badge-soft badge-invalid">{{ item.candle_status }}</span>{% if item.candle_error_code %}<div class="cell-muted small">{{ item.candle_error_code }}</div>{% endif %}
+              {% else %}<span class="cell-muted">—</span>{% endif %}
+            </td>
+            <td class="cell-mono">{{ item.candle_data or '—' }}</td>
+            <td class="cell-mono">{{ item.candle_timestamp or '—' }}</td>
+            <td class="cell-mono cell-strong">{% if item.calc_s1 is not none %}{{ '%.2f'|format(item.calc_s1|float) }}{% else %}—{% endif %}</td>
 
             <td class="cell-mono">
               {% if item.calc_price_s1 is not none %}
