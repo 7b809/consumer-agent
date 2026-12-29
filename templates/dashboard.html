@@ -775,6 +775,7 @@
 
             <td>
               {% if item.order_status == 'success' %}<span class="badge-soft badge-valid">success</span>
+              {% elif item.order_status == 'disabled' %}<span class="badge-soft badge-neutral">disabled</span>
               {% elif item.order_status == 'skipped' %}<span class="badge-soft badge-neutral">skipped</span>
               {% elif item.order_status == 'duplicate_suppressed' %}<span class="badge-soft badge-neutral">duplicate</span>
               {% elif item.order_status == 'error' %}<span class="badge-soft badge-invalid">error</span>
