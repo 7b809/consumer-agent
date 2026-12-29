@@ -1,71 +1,230 @@
 {% extends "base.html" %}
 {% block title %}TradingView Payloads · Agent C1{% endblock %}
+
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+<style>
+  :root {
+    --tv-surface: #ffffff;
+    --tv-surface-subtle: #f8fafc;
+    --tv-border: #e2e8f0;
+    --tv-ink: #0f172a;
+    --tv-muted: #64748b;
+    --tv-accent: #1d4ed8;
+    --tv-accent-soft: #eff6ff;
+  }
+
+  .tv-eyebrow {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--tv-accent);
+  }
+
+  .tv-page-title {
+    font-size: 1.65rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--tv-ink);
+  }
+
+  .tv-card {
+    background: var(--tv-surface);
+    border: 1px solid var(--tv-border);
+    border-radius: 0.75rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  .tv-kpi-icon {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 0.625rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.9rem;
+    flex-shrink: 0;
+  }
+
+  .tv-kpi-value {
+    font-size: 1.65rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--tv-ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tv-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--tv-accent-soft);
+    color: var(--tv-accent);
+    border: 1px solid #bfdbfe;
+  }
+
+  .tv-table thead th {
+    background-color: #0f172a;
+    color: #f8fafc;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 0.65rem 0.75rem;
+    border-color: #1e293b;
+    white-space: nowrap;
+  }
+
+  .tv-table tbody td,
+  .tv-table tbody th {
+    padding: 0.6rem 0.75rem;
+    font-size: 0.84rem;
+    border-color: var(--tv-border);
+    vertical-align: middle;
+  }
+
+  .tv-table tbody tr:hover {
+    background-color: #f1f5f9;
+  }
+
+  .tv-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tv-json-pre {
+    background: #0b1120;
+    color: #e2e8f0;
+    border: 1px solid #1e293b;
+    border-radius: 0.5rem;
+    padding: 1rem;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    max-height: 65vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .tv-empty-state {
+    padding: 3.5rem 1.5rem;
+    text-align: center;
+    background: var(--tv-surface-subtle);
+    border: 1px dashed #cbd5e1;
+    border-radius: 0.75rem;
+  }
+</style>
+
+<!-- Header & Date Filter -->
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4 pb-3 border-bottom">
   <div>
-    <div class="eyebrow">TRADINGVIEW INGESTION</div>
-    <h1 class="page-title">Webhook signals</h1>
-    <p class="text-secondary mb-0">Signal rows are displayed in a table; open the final column to inspect each complete JSON payload.</p>
+    <div class="tv-eyebrow mb-1">TradingView Ingestion</div>
+    <h1 class="tv-page-title mb-1">Webhook Signals</h1>
+    <p class="text-secondary mb-0 small">
+      Inspect ingested signal rows for the selected date and open the final column to view each complete JSON payload.
+    </p>
   </div>
-  <form class="d-flex gap-2 align-items-center" method="get">
-    <label class="small text-secondary" for="date">Received date</label>
+
+  <form class="d-flex flex-wrap align-items-center gap-2 bg-white border rounded-3 px-3 py-2 shadow-sm" method="get">
+    <label class="form-label mb-0 small fw-semibold text-secondary" for="date">
+      Received date
+    </label>
     <input
       id="date"
-      class="form-control form-control-sm"
-      style="width: 165px;"
+      class="form-control form-control-sm tv-mono"
+      style="width: 162px;"
       type="date"
       name="date"
       value="{{ selected_date }}"
       required
       onchange="this.form.submit()"
     >
-    <noscript><button class="btn btn-sm btn-primary" type="submit">Go</button></noscript>
+    <noscript>
+      <button class="btn btn-sm btn-primary" type="submit">Go</button>
+    </noscript>
   </form>
 </div>
 
+<!-- KPI Summary Row -->
 <div class="row g-3 mb-4">
   <div class="col-12 col-md-4">
-    <div class="metric">
-      <div class="metric-label">Webhook requests</div>
-      <div class="metric-value">{{ webhook_count }}</div>
-      <div class="metric-sub">Requests received on the selected date</div>
+    <div class="tv-card p-3 h-100">
+      <div class="d-flex justify-content-between align-items-start gap-3">
+        <div>
+          <div class="text-uppercase small fw-semibold text-secondary mb-1">Webhook Requests</div>
+          <div class="tv-kpi-value">{{ webhook_count }}</div>
+          <div class="small text-secondary mt-1">Requests received on {{ selected_date }}</div>
+        </div>
+        <span class="tv-kpi-icon bg-primary-subtle text-primary">REQ</span>
+      </div>
     </div>
   </div>
+
   <div class="col-12 col-md-4">
-    <div class="metric">
-      <div class="metric-label">Signal rows received</div>
-      <div class="metric-value">{{ total_rows }}</div>
-      <div class="metric-sub">Total rows across valid requests</div>
+    <div class="tv-card p-3 h-100">
+      <div class="d-flex justify-content-between align-items-start gap-3">
+        <div>
+          <div class="text-uppercase small fw-semibold text-secondary mb-1">Signal Rows Received</div>
+          <div class="tv-kpi-value">{{ total_rows }}</div>
+          <div class="small text-secondary mt-1">Total rows across valid requests</div>
+        </div>
+        <span class="tv-kpi-icon bg-info-subtle text-info-emphasis">ROW</span>
+      </div>
     </div>
   </div>
+
   <div class="col-12 col-md-4">
-    <div class="metric">
-      <div class="metric-label">Valid / invalid JSON</div>
-      <div class="metric-value">{{ valid_json_count }} / {{ invalid_json_count }}</div>
-      <div class="metric-sub">Request parsing totals for this date</div>
+    <div class="tv-card p-3 h-100">
+      <div class="d-flex justify-content-between align-items-start gap-3">
+        <div>
+          <div class="text-uppercase small fw-semibold text-secondary mb-1">Valid / Invalid JSON</div>
+          <div class="tv-kpi-value">
+            <span class="text-success">{{ valid_json_count }}</span>
+            <span class="text-secondary fw-normal mx-1">/</span>
+            <span class="{% if invalid_json_count %}text-danger{% else %}text-secondary{% endif %}">{{ invalid_json_count }}</span>
+          </div>
+          <div class="small text-secondary mt-1">Request parsing totals for this date</div>
+        </div>
+        <span class="tv-kpi-icon bg-success-subtle text-success">JSON</span>
+      </div>
     </div>
   </div>
 </div>
 
-<section class="panel">
+<!-- Main Table Panel -->
+<section class="tv-card p-3 p-md-4">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
-      <div class="eyebrow">DAILY SIGNAL TABLE</div>
-      <h5 class="mb-0">Signal rows · {{ selected_date }}</h5>
+      <div class="tv-eyebrow">Daily Signal Table</div>
+      <h2 class="h6 fw-bold mb-0 text-dark">Signal rows · {{ selected_date }}</h2>
     </div>
-    <span class="pill">{{ selected_date }} · {{ webhook_count }} requests</span>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="tv-pill tv-mono">{{ selected_date }}</span>
+      <span class="badge rounded-pill text-bg-light border text-dark px-3 py-2">
+        {{ webhook_count }} requests
+      </span>
+    </div>
   </div>
 
   {% if not raw_storage_enabled %}
-  <div class="alert alert-warning" role="alert">
-    Raw payload storage is disabled by SAVE_RAW_WEBHOOK_DATA=false. Daily counters are saved, but individual signal rows and JSON payloads are not retained.
+  <div class="alert alert-warning d-flex align-items-start gap-2 mb-3" role="alert">
+    <span class="fw-bold">Notice:</span>
+    <div>
+      Raw payload storage is disabled by <code class="text-dark">SAVE_RAW_WEBHOOK_DATA=false</code>.
+      Daily counters are saved, but individual signal rows and JSON payloads are not retained.
+    </div>
   </div>
   {% endif %}
 
   {% if webhooks %}
-  <div class="table-responsive">
-    <table class="table table-sm table-bordered table-hover align-middle mb-0 text-nowrap">
-      <thead class="table-dark">
+  <div class="table-responsive rounded-3 border">
+    <table class="table tv-table table-hover align-middle mb-0 text-nowrap">
+      <thead>
         <tr>
           <th scope="col">#</th>
           <th scope="col">{{ p1_column_label }}</th>
@@ -77,50 +236,102 @@
           <th scope="col">XM Signal</th>
           <th scope="col">XM Opp Leg</th>
           <th scope="col">Valid</th>
-          <th scope="col">Payload JSON</th>
+          <th scope="col" class="text-end">Payload JSON</th>
         </tr>
       </thead>
       <tbody>
         {% for item in webhooks %}
+        {% set modal_id = "payloadModal-" ~ loop.index %}
         <tr>
-          <th scope="row">{{ loop.index }}</th>
-          <td>{{ item.get(p1_column) if p1_column and item.get(p1_column) is not none else '—' }}</td>
-          <td class="fw-semibold">{{ item.calc_strike or '—' }}</td>
-          <td>
+          <th scope="row" class="text-secondary tv-mono">{{ loop.index }}</th>
+          <td class="tv-mono">
+            {{ item.get(p1_column) if p1_column and item.get(p1_column) is not none else '—' }}
+          </td>
+          <td class="fw-semibold tv-mono text-dark">{{ item.calc_strike or '—' }}</td>
+          <td class="tv-mono">
             {% if item.calc_price_s1 is not none %}
               {{ item.calc_price_s1 }}
             {% else %}
-              —
+              <span class="text-secondary">—</span>
             {% endif %}
           </td>
-          <td>{{ item.pair or '—' }}{% if item.pair_tag is not none %} [{{ item.pair_tag }}]{% endif %}</td>
-          <td>{{ item.spot if item.spot is not none else '—' }}</td>
-          <td>{{ item.st_time or '—' }}</td>
           <td>
-            {% if item.xm_signal %}
-              {{ item.xm_signal }}
-            {% else %}
-              {{ item.signal or '—' }}
+            <span class="fw-medium">{{ item.pair or '—' }}</span>
+            {% if item.pair_tag is not none %}
+              <span class="badge bg-secondary-subtle text-secondary-emphasis ms-1 tv-mono">{{ item.pair_tag }}</span>
             {% endif %}
           </td>
-          <td>{{ item.xm_opp_leg or '—' }}</td>
+          <td class="tv-mono">{{ item.spot if item.spot is not none else '—' }}</td>
+          <td class="tv-mono text-secondary">{{ item.st_time or '—' }}</td>
+          <td>
+            {% set sig = item.xm_signal or item.signal %}
+            {% if sig %}
+              {% set sig_upper = sig | string | upper %}
+              {% if 'BUY' in sig_upper or 'CE' in sig_upper or 'LONG' in sig_upper %}
+                <span class="badge rounded-pill bg-success-subtle text-success border border-success-subtle">{{ sig }}</span>
+              {% elif 'SELL' in sig_upper or 'PE' in sig_upper or 'SHORT' in sig_upper %}
+                <span class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle">{{ sig }}</span>
+              {% else %}
+                <span class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle">{{ sig }}</span>
+              {% endif %}
+            {% else %}
+              <span class="text-secondary">—</span>
+            {% endif %}
+          </td>
+          <td class="tv-mono">{{ item.xm_opp_leg or '—' }}</td>
           <td>
             {% if item.is_valid is sameas true or item.valid == 'valid' %}
-              <span class="text-success fw-semibold">valid</span>
+              <span class="badge rounded-pill text-bg-success">valid</span>
             {% elif item.is_valid is sameas false or item.valid %}
-              <span class="text-danger fw-semibold">{{ item.valid or 'not valid' }}</span>
+              <span class="badge rounded-pill text-bg-danger">{{ item.valid or 'not valid' }}</span>
             {% else %}
-              —
+              <span class="text-secondary">—</span>
             {% endif %}
           </td>
-          <td>
+          <td class="text-end">
             {% if item.parse_status == 'valid_json' %}
-            <details>
-              <summary class="small fw-semibold" style="cursor:pointer;">View JSON</summary>
-              <pre class="payload mt-2 mb-0" style="white-space:pre-wrap; min-width:320px; max-width:560px;">{{ item.dashboard_json }}</pre>
-            </details>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-primary py-1 px-2 fw-semibold"
+              data-bs-toggle="modal"
+              data-bs-target="#{{ modal_id }}"
+            >
+              View JSON
+            </button>
+
+            <!-- Payload Modal -->
+            <div class="modal fade text-start" id="{{ modal_id }}" tabindex="-1" aria-labelledby="{{ modal_id }}-label" aria-hidden="true">
+              <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                <div class="modal-content border-0 shadow">
+                  <div class="modal-header bg-dark text-white">
+                    <div>
+                      <div class="small text-uppercase text-info fw-semibold">Row #{{ loop.index }}</div>
+                      <h5 class="modal-title fs-6 mb-0" id="{{ modal_id }}-label">
+                        Webhook Payload · {{ item.pair or 'Signal' }} ({{ selected_date }})
+                      </h5>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                  </div>
+                  <div class="modal-body bg-slate-950">
+                    <pre class="tv-json-pre mb-0" id="json-content-{{ loop.index }}">{{ item.dashboard_json }}</pre>
+                  </div>
+                  <div class="modal-footer justify-content-between bg-light">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-outline-secondary tv-copy-btn"
+                      data-target="json-content-{{ loop.index }}"
+                    >
+                      Copy JSON
+                    </button>
+                    <button type="button" class="btn btn-sm btn-dark" data-bs-dismiss="modal">Close</button>
+                  </div>
+                </div>
+              </div>
+            </div>
             {% else %}
-            <span class="text-warning small">No valid JSON row</span>
+              <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
+                No valid JSON row
+              </span>
             {% endif %}
           </td>
         </tr>
@@ -129,9 +340,38 @@
     </table>
   </div>
   {% elif not raw_storage_enabled %}
-  <div class="text-center text-secondary py-5">No stored signal payloads are available for {{ selected_date }}.</div>
+  <div class="tv-empty-state text-secondary">
+    <div class="fw-semibold text-dark mb-1">No stored signal payloads</div>
+    <div class="small">Raw payload storage is disabled for {{ selected_date }}.</div>
+  </div>
   {% else %}
-  <div class="text-center text-secondary py-5">No TradingView webhook rows found for {{ selected_date }}.</div>
+  <div class="tv-empty-state text-secondary">
+    <div class="fw-semibold text-dark mb-1">No webhook rows found</div>
+    <div class="small">No TradingView webhook rows were recorded for {{ selected_date }}.</div>
+  </div>
   {% endif %}
 </section>
+
+<script>
+  document.addEventListener("click", function (event) {
+    const btn = event.target.closest(".tv-copy-btn");
+    if (!btn) return;
+
+    const targetId = btn.getAttribute("data-target");
+    const pre = document.getElementById(targetId);
+    if (!pre || !navigator.clipboard) return;
+
+    const originalText = btn.textContent;
+    navigator.clipboard.writeText(pre.textContent || "").then(function () {
+      btn.textContent = "Copied";
+      btn.classList.remove("btn-outline-secondary");
+      btn.classList.add("btn-success");
+      setTimeout(function () {
+        btn.textContent = originalText;
+        btn.classList.remove("btn-success");
+        btn.classList.add("btn-outline-secondary");
+      }, 1500);
+    });
+  });
+</script>
 {% endblock %}
