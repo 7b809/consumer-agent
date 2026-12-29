@@ -114,11 +114,7 @@ def _sdk_response_candles(response):
     return candles if isinstance(candles, list) else []
 
 def _upstox_history_api():
-    token = settings.UPSTOX_ACCESS_TOKEN.strip()
-    if not token:
-        raise RuntimeError("UPSTOX_ACCESS_TOKEN is not configured")
     configuration = upstox_client.Configuration()
-    configuration.access_token = token
     return upstox_client.HistoryV3Api(upstox_client.ApiClient(configuration))
 
 def _record_date_and_time(record):

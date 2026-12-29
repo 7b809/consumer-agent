@@ -262,9 +262,6 @@ an `instrument_search` or `selected_instrument` wrapper.
 Set the Upstox access token in the application environment (Railway Variables
 for deployment, or local `.env`):
 
-```env
-UPSTOX_ACCESS_TOKEN=your_valid_upstox_access_token
-```
 
 The Upstox Python SDK is installed through `requirements.txt`. Candle retrieval
 is best-effort: instrument and webhook data are still saved if candle lookup
@@ -304,4 +301,4 @@ python -m scripts.backfill_option_candles --apply --retry-failed
 The script migrates legacy nested instrument search results to root-level fields,
 adds historical candle fields, and removes only the legacy
 `instrument_search` wrapper. All other webhook fields and daily document data
-are preserved. Configure `UPSTOX_ACCESS_TOKEN` before applying.
+are preserved.
