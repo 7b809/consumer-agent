@@ -275,7 +275,7 @@ fails or the exact candle is unavailable. The failure is represented by
 
 For previously stored webhook records, run the historical backfill. It uses
 Upstox Historical Candle V3 for the same option instrument and exact date/time,
-then applies the same OHLC formatting and S1 formula as live mode.
+then applies the same OHLC formatting and S1 formula as live mode. For the current IST date, the script automatically uses Upstox Intraday Candle V3; for earlier dates, it uses Historical Candle V3 with an inclusive single-day date range.
 
 Dry-run:
 
