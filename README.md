@@ -223,3 +223,85 @@ python scripts/compact_instrument_search.py --date 2026-12-29 --apply
 The migration changes only each existing
 `instrument_search.selected_instrument` object. Other webhook fields,
 search status/query metadata, counters, and daily document data are preserved.
+
+## Option candle enrichment and S1
+
+After instrument search succeeds, the webhook handler uses the selected option
+`instrument_key` (not the underlying index key) to fetch its 1-minute candle.
+
+Live webhook processing calls Upstox History V3 intraday candles:
+
+```python
+HistoryV3Api().get_intra_day_candle_data(instrument_key, "minutes", "1")
+```
+
+It matches the candle timestamp exactly against the webhook `date` and
+`st_time` in the Asia/Kolkata timezone. It never substitutes a nearest candle.
+When an exact valid OHLC candle is found, the record stores:
+
+- `candle_status`: `success`, `not_found`, `error`, or `skipped`
+- `candle_timestamp`: matched IST timestamp
+- `candle_data`: one string, for example `O:76.00 H:76.00 L:68.15 C:75.20`
+- `calc_s1`: S1 rounded to two decimal places
+
+Calculation:
+
+```
+P = (High + Low + Close) / 3
+S1 = (2 * P) - High
+```
+
+Instrument search fields are flattened into the webhook record root:
+`status`, `query`, `underlying_symbol`, `instrument_key`,
+`trading_symbol`, `name`, `exchange`, `expiry`, `instrument_type`,
+`strike_price`, `lot_size`, and `underlying_key`. New records do not use
+an `instrument_search` or `selected_instrument` wrapper.
+
+### Upstox configuration
+
+Set the Upstox access token in the application environment (Railway Variables
+for deployment, or local `.env`):
+
+```env
+UPSTOX_ACCESS_TOKEN=your_valid_upstox_access_token
+```
+
+The Upstox Python SDK is installed through `requirements.txt`. Candle retrieval
+is best-effort: instrument and webhook data are still saved if candle lookup
+fails or the exact candle is unavailable. The failure is represented by
+`candle_status` and `candle_error_code`.
+
+### Historical candle backfill
+
+For previously stored webhook records, run the historical backfill. It uses
+Upstox Historical Candle V3 for the same option instrument and exact date/time,
+then applies the same OHLC formatting and S1 formula as live mode.
+
+Dry-run:
+
+```bash
+python -m scripts.backfill_option_candles
+```
+
+Apply:
+
+```bash
+python -m scripts.backfill_option_candles --apply
+```
+
+Limit to one day:
+
+```bash
+python -m scripts.backfill_option_candles --date 2026-12-29 --apply
+```
+
+Retry records whose candle status is `error` or `not_found`:
+
+```bash
+python -m scripts.backfill_option_candles --apply --retry-failed
+```
+
+The script migrates legacy nested instrument search results to root-level fields,
+adds historical candle fields, and removes only the legacy
+`instrument_search` wrapper. All other webhook fields and daily document data
+are preserved. Configure `UPSTOX_ACCESS_TOKEN` before applying.
