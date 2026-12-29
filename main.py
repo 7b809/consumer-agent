@@ -43,8 +43,31 @@ def build_instrument_search_query(calc_strike):
     return f"{strike} {parts[1]}"
 
 
+def compact_selected_instrument(instrument):
+    """Return only the instrument fields required by downstream trading workflows."""
+    if not isinstance(instrument, dict):
+        return None
+
+    allowed_fields = (
+        "instrument_key",
+        "trading_symbol",
+        "name",
+        "exchange",
+        "expiry",
+        "instrument_type",
+        "strike_price",
+        "lot_size",
+        "underlying_key",
+    )
+    return {
+        field: instrument[field]
+        for field in allowed_fields
+        if field in instrument
+    }
+
+
 def search_instrument_for_webhook(row, metadata):
-    """Search Upstox instruments and retain only the first matching underlying."""
+    """Search Upstox and retain a compact instrument record for the matching underlying."""
     calc_strike = row.get("calc_strike")
     symbol = metadata.get("symbol", row.get("symbol"))
     try:
@@ -101,7 +124,7 @@ def search_instrument_for_webhook(row, metadata):
             "status": "success",
             "query": query,
             "underlying_symbol": underlying,
-            "selected_instrument": selected,
+            "selected_instrument": compact_selected_instrument(selected),
         }
     except requests.RequestException as exc:
         log_safe_error(logger, "Instrument search HTTP request", exc, __file__)
