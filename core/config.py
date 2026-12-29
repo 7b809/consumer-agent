@@ -27,6 +27,7 @@ class Settings:
     INSTRUMENT_SEARCH_BASE_URL = os.getenv("INSTRUMENT_SEARCH_BASE_URL", "https://ng7.up.railway.app")
     INSTRUMENT_SEARCH_API_KEY = os.getenv("INSTRUMENT_SEARCH_API_KEY", "")
     INSTRUMENT_SEARCH_TIMEOUT_SECONDS = float(os.getenv("INSTRUMENT_SEARCH_TIMEOUT_SECONDS", "20"))
+    UPSTOX_ACCESS_TOKEN = os.getenv("UPSTOX_ACCESS_TOKEN", "")
 
     # When true, each parsed payload and its request metadata are appended to
     # the date's raw_requests array. The original HTTP body is never persisted.
