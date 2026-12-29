@@ -588,8 +588,9 @@ def connect_database():
         [("orders.tag", 1)], unique=True, sparse=True, name="unique_daily_sandbox_order_tag"
     )
     logger.info(
-        "Daily webhook collection ready raw_payload_storage=%s",
+        "Daily webhook collection ready raw_payload_storage=%s sandbox_orders_enabled=%s",
         settings.SAVE_RAW_WEBHOOK_DATA,
+        settings.SANDBOX_ORDERS_ENABLED,
     )
 
 
@@ -891,6 +892,7 @@ def health(request: Request):
             "database": settings.MONGO_DB_NAME,
             "collection": settings.MONGO_WEBHOOK_COLLECTION,
             "raw_payload_storage": settings.SAVE_RAW_WEBHOOK_DATA,
+            "sandbox_orders_enabled": settings.SANDBOX_ORDERS_ENABLED,
         }
     except Exception as exc:
         record_api_failure(request, exc, "health_check", 503)
