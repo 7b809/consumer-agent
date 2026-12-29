@@ -4,3 +4,4 @@ pymongo
 python-dotenv
 jinja2
 tzdata
+requests
