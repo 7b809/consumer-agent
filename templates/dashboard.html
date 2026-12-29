@@ -672,6 +672,10 @@
             <th scope="col">XM Signal</th>
             <th scope="col">XM Opp Leg</th>
             <th scope="col">Valid</th>
+            <th scope="col">Sandbox Order</th>
+            <th scope="col">Order Tag</th>
+            <th scope="col">Order HTTP</th>
+            <th scope="col">Order Response</th>
             <th scope="col">Payload JSON</th>
           </tr>
         </thead>
@@ -770,6 +774,25 @@
             </td>
 
             <td>
+              {% if item.order_status == 'success' %}<span class="badge-soft badge-valid">success</span>
+              {% elif item.order_status == 'skipped' %}<span class="badge-soft badge-neutral">skipped</span>
+              {% elif item.order_status == 'duplicate_suppressed' %}<span class="badge-soft badge-neutral">duplicate</span>
+              {% elif item.order_status == 'error' %}<span class="badge-soft badge-invalid">error</span>
+              {% else %}<span class="cell-muted">—</span>{% endif %}
+              {% if item.order_error_code %}<div class="cell-muted small">{{ item.order_error_code }}</div>{% endif %}
+            </td>
+            <td class="cell-mono">{{ item.order_tag or '—' }}</td>
+            <td class="cell-mono">{{ item.order_http_status or '—' }}</td>
+            <td>
+              {% if item.order_response is not none %}
+                <details class="payload-details">
+                  <summary><i class="bi bi-chevron-right chev"></i><i class="bi bi-braces"></i> View response</summary>
+                  <div class="payload-wrap"><pre class="payload">{{ item.order_response|tojson(indent=2) }}</pre></div>
+                </details>
+              {% else %}<span class="cell-muted">—</span>{% endif %}
+            </td>
+
+            <td>
               {% if item.parse_status == 'valid_json' %}
               <details class="payload-details">
                 <summary>
@@ -794,7 +817,7 @@
 
           <!-- Shown only when the active filter hides every row -->
           <tr id="tvFilterEmptyRow" hidden>
-            <td class="filter-empty-cell" colspan="18">
+            <td class="filter-empty-cell" colspan="22">
               <i class="bi bi-funnel"></i>
               No signal rows match the current filter.
             </td>
