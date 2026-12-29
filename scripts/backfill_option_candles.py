@@ -61,10 +61,11 @@ def main():
             record.update(legacy_fields)
 
             candle_status = record.get("candle_status")
-            if candle_status == "success":
+            has_legacy_wrapper = isinstance(original.get("instrument_search"), dict)
+            if candle_status == "success" and not has_legacy_wrapper:
                 totals["already_complete"] += 1
                 continue
-            if candle_status in {"error", "not_found"} and not args.retry_failed:
+            if candle_status in {"error", "not_found"} and not args.retry_failed and not has_legacy_wrapper:
                 totals["already_complete"] += 1
                 continue
 
