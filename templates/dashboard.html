@@ -2,376 +2,689 @@
 {% block title %}TradingView Payloads · Agent C1{% endblock %}
 
 {% block content %}
+<!-- Bootstrap Icons (safe to keep even if base.html already loads it) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+
 <style>
-  :root {
-    --tv-surface: #ffffff;
-    --tv-surface-subtle: #f8fafc;
-    --tv-border: #e2e8f0;
-    --tv-ink: #0f172a;
-    --tv-muted: #64748b;
-    --tv-accent: #1d4ed8;
-    --tv-accent-soft: #eff6ff;
+  /* ============================================================
+     SCOPED DASHBOARD THEME
+     ============================================================ */
+  .tv-dashboard {
+    --ink:        #0f172a;
+    --ink-soft:   #334155;
+    --muted:      #64748b;
+    --line:       #e5e7eb;
+    --line-soft:  #eef2f7;
+    --surface:    #ffffff;
+    --canvas:     #f8fafc;
+
+    --brand:      #2563eb;
+    --brand-soft: #eff6ff;
+    --teal:       #0f766e;
+    --teal-soft:  #ecfdf5;
+    --amber:      #b45309;
+    --amber-soft: #fffbeb;
+    --rose:       #be123c;
+    --rose-soft:  #fff1f2;
   }
 
-  .tv-eyebrow {
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--tv-accent);
+  /* ---------- Header ---------- */
+  .tv-dashboard .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1.25rem;
+    margin-bottom: 1.75rem;
   }
 
-  .tv-page-title {
-    font-size: 1.65rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    color: var(--tv-ink);
-  }
-
-  .tv-card {
-    background: var(--tv-surface);
-    border: 1px solid var(--tv-border);
-    border-radius: 0.75rem;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  }
-
-  .tv-kpi-icon {
-    width: 2.5rem;
-    height: 2.5rem;
-    border-radius: 0.625rem;
+  .tv-dashboard .eyebrow {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
+    gap: .45rem;
+    font-size: .72rem;
     font-weight: 700;
-    font-size: 0.9rem;
-    flex-shrink: 0;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--brand);
+    margin-bottom: .35rem;
   }
+  .tv-dashboard .eyebrow i { font-size: .85rem; }
 
-  .tv-kpi-value {
-    font-size: 1.65rem;
+  .tv-dashboard .page-title {
+    font-size: 1.95rem;
     font-weight: 700;
+    letter-spacing: -.02em;
+    color: var(--ink);
+    margin: 0 0 .35rem;
     line-height: 1.15;
-    color: var(--tv-ink);
-    font-variant-numeric: tabular-nums;
   }
 
-  .tv-pill {
+  .tv-dashboard .page-sub {
+    color: var(--muted);
+    font-size: .9rem;
+    margin: 0;
+    max-width: 62ch;
+  }
+
+  /* ---------- Date control ---------- */
+  .tv-dashboard .date-control {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: .6rem .75rem .7rem;
+    min-width: 215px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04),
+                0 10px 26px -20px rgba(15, 23, 42, .5);
+  }
+
+  .tv-dashboard .date-control-label {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    font-size: .7rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: .35rem;
+  }
+
+  .tv-dashboard .date-control .form-control {
+    border-color: var(--line);
+    font-size: .85rem;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .tv-dashboard .date-control .form-control:focus {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 .2rem rgba(37, 99, 235, .15);
+  }
+
+  /* ---------- KPI cards ---------- */
+  .tv-dashboard .kpi-card {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: .9rem;
+    height: 100%;
+    padding: 1.1rem 1.15rem 1.1rem 1.35rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04),
+                0 14px 34px -26px rgba(15, 23, 42, .7);
+    transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+  }
+
+  .tv-dashboard .kpi-card::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 4px;
+    background: var(--accent, var(--brand));
+  }
+
+  .tv-dashboard .kpi-card:hover {
+    transform: translateY(-2px);
+    border-color: #dbe3ec;
+    box-shadow: 0 2px 4px rgba(15, 23, 42, .05),
+                0 22px 44px -28px rgba(15, 23, 42, .85);
+  }
+
+  .tv-dashboard .kpi-icon {
+    flex: 0 0 auto;
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    font-size: 1.2rem;
+    color: var(--accent, var(--brand));
+    background: var(--accent-soft, var(--brand-soft));
+    border: 1px solid rgba(15, 23, 42, .04);
+  }
+
+  .tv-dashboard .kpi-label {
+    font-size: .7rem;
+    font-weight: 700;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: .2rem;
+  }
+
+  .tv-dashboard .kpi-value {
+    font-size: 1.8rem;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    line-height: 1.1;
+    color: var(--ink);
+  }
+
+  .tv-dashboard .kpi-sub {
+    font-size: .76rem;
+    color: var(--muted);
+    margin-top: .25rem;
+    line-height: 1.35;
+  }
+
+  .tv-dashboard .kpi-blue  { --accent: var(--brand); --accent-soft: var(--brand-soft); }
+  .tv-dashboard .kpi-teal  { --accent: var(--teal);  --accent-soft: var(--teal-soft); }
+  .tv-dashboard .kpi-amber { --accent: var(--amber); --accent-soft: var(--amber-soft); }
+  .tv-dashboard .kpi-rose  { --accent: var(--rose);  --accent-soft: var(--rose-soft); }
+
+  /* ---------- Panel ---------- */
+  .tv-dashboard .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 1.25rem 1.25rem 1.1rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04),
+                0 24px 54px -40px rgba(15, 23, 42, .8);
+  }
+
+  .tv-dashboard .panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem;
+    margin-bottom: 1rem;
+  }
+
+  .tv-dashboard .panel-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--ink);
+    margin: 0;
+    letter-spacing: -.01em;
+  }
+
+  .tv-dashboard .pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.375rem;
-    padding: 0.35rem 0.75rem;
-    border-radius: 999px;
-    font-size: 0.78rem;
+    gap: .4rem;
+    font-size: .75rem;
     font-weight: 600;
-    background: var(--tv-accent-soft);
-    color: var(--tv-accent);
-    border: 1px solid #bfdbfe;
+    color: var(--ink-soft);
+    background: var(--canvas);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: .3rem .75rem;
+    white-space: nowrap;
+  }
+  .tv-dashboard .pill i { color: var(--brand); font-size: .8rem; }
+
+  /* ---------- Alerts ---------- */
+  .tv-dashboard .alert {
+    border-radius: 12px;
+    border: 1px solid #fde68a;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: .85rem;
+    padding: .85rem 1rem;
+    display: flex;
+    gap: .65rem;
+    align-items: flex-start;
+  }
+  .tv-dashboard .alert i { font-size: 1rem; line-height: 1.35; margin-top: .05rem; }
+
+  /* ---------- Table ---------- */
+  .tv-dashboard .table-wrap {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: auto;
+    max-height: 70vh;
   }
 
-  .tv-table thead th {
-    background-color: #0f172a;
-    color: #f8fafc;
-    font-size: 0.74rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
+  .tv-dashboard .signal-table {
+    margin: 0;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: .86rem;
+  }
+
+  .tv-dashboard .signal-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--ink);
+    color: #e2e8f0;
+    font-size: .68rem;
+    font-weight: 700;
+    letter-spacing: .08em;
     text-transform: uppercase;
-    padding: 0.65rem 0.75rem;
-    border-color: #1e293b;
+    white-space: nowrap;
+    padding: .7rem .75rem;
+    border: 0;
+    border-bottom: 1px solid #1e293b;
+  }
+
+  .tv-dashboard .signal-table tbody th,
+  .tv-dashboard .signal-table tbody td {
+    padding: .65rem .75rem;
+    vertical-align: middle;
+    border: 0;
+    border-bottom: 1px solid var(--line-soft);
+    color: var(--ink-soft);
+    background: var(--surface);
     white-space: nowrap;
   }
 
-  .tv-table tbody td,
-  .tv-table tbody th {
-    padding: 0.6rem 0.75rem;
-    font-size: 0.84rem;
-    border-color: var(--tv-border);
-    vertical-align: middle;
+  .tv-dashboard .signal-table tbody tr:last-child th,
+  .tv-dashboard .signal-table tbody tr:last-child td {
+    border-bottom: 0;
   }
 
-  .tv-table tbody tr:hover {
-    background-color: #f1f5f9;
+  .tv-dashboard .signal-table tbody tr:hover th,
+  .tv-dashboard .signal-table tbody tr:hover td {
+    background: #f8fafc;
   }
 
-  .tv-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    font-variant-numeric: tabular-nums;
+  .tv-dashboard .signal-table tbody th {
+    font-weight: 600;
+    color: var(--muted);
   }
 
-  .tv-json-pre {
-    background: #0b1120;
-    color: #e2e8f0;
-    border: 1px solid #1e293b;
-    border-radius: 0.5rem;
-    padding: 1rem;
-    font-size: 0.8rem;
-    line-height: 1.5;
-    max-height: 65vh;
-    overflow: auto;
+  .tv-dashboard .cell-muted { color: var(--muted); }
+  .tv-dashboard .cell-strong { font-weight: 700; color: var(--ink); }
+  .tv-dashboard .cell-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .82rem;
+  }
+
+  /* ---------- Badges ---------- */
+  .tv-dashboard .badge-soft {
+    display: inline-flex;
+    align-items: center;
+    gap: .32rem;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .01em;
+    border-radius: 999px;
+    padding: .3rem .6rem;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .tv-dashboard .badge-valid {
+    color: #047857;
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+  }
+  .tv-dashboard .badge-invalid {
+    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fecaca;
+  }
+  .tv-dashboard .badge-neutral {
+    color: var(--ink-soft);
+    background: var(--canvas);
+    border-color: var(--line);
+    font-weight: 600;
+  }
+
+  /* ---------- JSON payload ---------- */
+  .tv-dashboard .payload-details summary {
+    list-style: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    padding: .32rem .65rem;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--canvas);
+    font-size: .78rem;
+    font-weight: 600;
+    color: var(--ink-soft);
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+    user-select: none;
+  }
+  .tv-dashboard .payload-details summary::-webkit-details-marker { display: none; }
+  .tv-dashboard .payload-details summary:hover {
+    background: var(--brand-soft);
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+  }
+  .tv-dashboard .payload-details[open] summary {
+    background: var(--brand-soft);
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+  }
+  .tv-dashboard .payload-details summary .chev {
+    transition: transform .18s ease;
+    font-size: .7rem;
+  }
+  .tv-dashboard .payload-details[open] summary .chev { transform: rotate(90deg); }
+
+  .tv-dashboard .payload-wrap {
+    position: relative;
+    margin-top: .6rem;
+  }
+
+  .tv-dashboard .payload {
+    margin: 0;
+    padding: .85rem 1rem;
+    background: var(--ink);
+    color: #cbd5e1;
+    border-radius: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .74rem;
+    line-height: 1.55;
     white-space: pre-wrap;
     word-break: break-word;
+    min-width: 300px;
+    max-width: 520px;
+    max-height: 320px;
+    overflow: auto;
+    border: 1px solid #1e293b;
   }
 
-  .tv-empty-state {
-    padding: 3.5rem 1.5rem;
+  .tv-dashboard .copy-btn {
+    position: absolute;
+    top: .5rem;
+    right: .5rem;
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    font-size: .68rem;
+    font-weight: 600;
+    padding: .22rem .55rem;
+    border-radius: 7px;
+    border: 1px solid #334155;
+    background: rgba(51, 65, 85, .85);
+    color: #e2e8f0;
+    cursor: pointer;
+    transition: background .15s ease;
+  }
+  .tv-dashboard .copy-btn:hover { background: #475569; }
+
+  /* ---------- Empty state ---------- */
+  .tv-dashboard .empty-state {
     text-align: center;
-    background: var(--tv-surface-subtle);
-    border: 1px dashed #cbd5e1;
-    border-radius: 0.75rem;
+    padding: 3.25rem 1rem;
+    color: var(--muted);
+  }
+  .tv-dashboard .empty-state i {
+    display: grid;
+    place-items: center;
+    width: 58px;
+    height: 58px;
+    margin: 0 auto .9rem;
+    font-size: 1.5rem;
+    border-radius: 16px;
+    color: var(--brand);
+    background: var(--brand-soft);
+    border: 1px solid #dbeafe;
+  }
+  .tv-dashboard .empty-state .empty-title {
+    font-weight: 700;
+    color: var(--ink-soft);
+    font-size: .95rem;
+    margin-bottom: .2rem;
+  }
+  .tv-dashboard .empty-state .empty-sub { font-size: .82rem; }
+
+  @media (max-width: 575.98px) {
+    .tv-dashboard .page-title { font-size: 1.55rem; }
+    .tv-dashboard .kpi-value  { font-size: 1.5rem; }
+    .tv-dashboard .panel      { padding: 1rem .85rem .85rem; }
   }
 </style>
 
-<!-- Header & Date Filter -->
-<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4 pb-3 border-bottom">
-  <div>
-    <div class="tv-eyebrow mb-1">TradingView Ingestion</div>
-    <h1 class="tv-page-title mb-1">Webhook Signals</h1>
-    <p class="text-secondary mb-0 small">
-      Inspect ingested signal rows for the selected date and open the final column to view each complete JSON payload.
-    </p>
-  </div>
+<div class="tv-dashboard">
 
-  <form class="d-flex flex-wrap align-items-center gap-2 bg-white border rounded-3 px-3 py-2 shadow-sm" method="get">
-    <label class="form-label mb-0 small fw-semibold text-secondary" for="date">
-      Received date
-    </label>
-    <input
-      id="date"
-      class="form-control form-control-sm tv-mono"
-      style="width: 162px;"
-      type="date"
-      name="date"
-      value="{{ selected_date }}"
-      required
-      onchange="this.form.submit()"
-    >
-    <noscript>
-      <button class="btn btn-sm btn-primary" type="submit">Go</button>
-    </noscript>
-  </form>
-</div>
-
-<!-- KPI Summary Row -->
-<div class="row g-3 mb-4">
-  <div class="col-12 col-md-4">
-    <div class="tv-card p-3 h-100">
-      <div class="d-flex justify-content-between align-items-start gap-3">
-        <div>
-          <div class="text-uppercase small fw-semibold text-secondary mb-1">Webhook Requests</div>
-          <div class="tv-kpi-value">{{ webhook_count }}</div>
-          <div class="small text-secondary mt-1">Requests received on {{ selected_date }}</div>
-        </div>
-        <span class="tv-kpi-icon bg-primary-subtle text-primary">REQ</span>
-      </div>
-    </div>
-  </div>
-
-  <div class="col-12 col-md-4">
-    <div class="tv-card p-3 h-100">
-      <div class="d-flex justify-content-between align-items-start gap-3">
-        <div>
-          <div class="text-uppercase small fw-semibold text-secondary mb-1">Signal Rows Received</div>
-          <div class="tv-kpi-value">{{ total_rows }}</div>
-          <div class="small text-secondary mt-1">Total rows across valid requests</div>
-        </div>
-        <span class="tv-kpi-icon bg-info-subtle text-info-emphasis">ROW</span>
-      </div>
-    </div>
-  </div>
-
-  <div class="col-12 col-md-4">
-    <div class="tv-card p-3 h-100">
-      <div class="d-flex justify-content-between align-items-start gap-3">
-        <div>
-          <div class="text-uppercase small fw-semibold text-secondary mb-1">Valid / Invalid JSON</div>
-          <div class="tv-kpi-value">
-            <span class="text-success">{{ valid_json_count }}</span>
-            <span class="text-secondary fw-normal mx-1">/</span>
-            <span class="{% if invalid_json_count %}text-danger{% else %}text-secondary{% endif %}">{{ invalid_json_count }}</span>
-          </div>
-          <div class="small text-secondary mt-1">Request parsing totals for this date</div>
-        </div>
-        <span class="tv-kpi-icon bg-success-subtle text-success">JSON</span>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Main Table Panel -->
-<section class="tv-card p-3 p-md-4">
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <!-- ============================ HEADER ============================ -->
+  <div class="page-head">
     <div>
-      <div class="tv-eyebrow">Daily Signal Table</div>
-      <h2 class="h6 fw-bold mb-0 text-dark">Signal rows · {{ selected_date }}</h2>
+      <div class="eyebrow"><i class="bi bi-broadcast-pin"></i> TradingView Ingestion</div>
+      <h1 class="page-title">Webhook signals</h1>
+      <p class="page-sub">
+        Signal rows are displayed in the table below. Open the final column to inspect
+        each complete JSON payload for the selected date.
+      </p>
     </div>
-    <div class="d-flex flex-wrap align-items-center gap-2">
-      <span class="tv-pill tv-mono">{{ selected_date }}</span>
-      <span class="badge rounded-pill text-bg-light border text-dark px-3 py-2">
-        {{ webhook_count }} requests
+
+    <form class="date-control" method="get">
+      <label class="date-control-label" for="date">
+        <i class="bi bi-calendar3"></i> Received date
+      </label>
+      <div class="input-group input-group-sm">
+        <input
+          id="date"
+          class="form-control"
+          type="date"
+          name="date"
+          value="{{ selected_date }}"
+          required
+          onchange="this.form.submit()"
+        >
+        <noscript>
+          <button class="btn btn-primary btn-sm" type="submit">Go</button>
+        </noscript>
+      </div>
+    </form>
+  </div>
+
+  <!-- ============================ KPI CARDS ============================ -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-lg-3">
+      <div class="kpi-card kpi-blue">
+        <div class="kpi-icon"><i class="bi bi-cloud-arrow-down"></i></div>
+        <div>
+          <div class="kpi-label">Webhook requests</div>
+          <div class="kpi-value">{{ webhook_count }}</div>
+          <div class="kpi-sub">Requests received on {{ selected_date }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-6 col-lg-3">
+      <div class="kpi-card kpi-teal">
+        <div class="kpi-icon"><i class="bi bi-rows"></i></div>
+        <div>
+          <div class="kpi-label">Signal rows</div>
+          <div class="kpi-value">{{ total_rows }}</div>
+          <div class="kpi-sub">Total rows across valid requests</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-6 col-lg-3">
+      <div class="kpi-card kpi-amber">
+        <div class="kpi-icon"><i class="bi bi-check2-circle"></i></div>
+        <div>
+          <div class="kpi-label">Valid JSON</div>
+          <div class="kpi-value">{{ valid_json_count }}</div>
+          <div class="kpi-sub">Requests parsed successfully</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-6 col-lg-3">
+      <div class="kpi-card kpi-rose">
+        <div class="kpi-icon"><i class="bi bi-exclamation-triangle"></i></div>
+        <div>
+          <div class="kpi-label">Invalid JSON</div>
+          <div class="kpi-value">{{ invalid_json_count }}</div>
+          <div class="kpi-sub">Requests that failed parsing</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ SIGNAL TABLE ============================ -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <div class="eyebrow"><i class="bi bi-table"></i> Daily signal table</div>
+        <h5 class="panel-title">Signal rows · {{ selected_date }}</h5>
+      </div>
+      <span class="pill">
+        <i class="bi bi-calendar-check"></i>
+        {{ selected_date }} · {{ webhook_count }} request{{ '' if webhook_count == 1 else 's' }}
       </span>
     </div>
-  </div>
 
-  {% if not raw_storage_enabled %}
-  <div class="alert alert-warning d-flex align-items-start gap-2 mb-3" role="alert">
-    <span class="fw-bold">Notice:</span>
-    <div>
-      Raw payload storage is disabled by <code class="text-dark">SAVE_RAW_WEBHOOK_DATA=false</code>.
-      Daily counters are saved, but individual signal rows and JSON payloads are not retained.
+    {% if not raw_storage_enabled %}
+    <div class="alert mb-3" role="alert">
+      <i class="bi bi-shield-exclamation"></i>
+      <div>
+        <strong>Raw payload storage is disabled.</strong>
+        <span class="d-block">SAVE_RAW_WEBHOOK_DATA=false — daily counters are saved, but individual
+        signal rows and JSON payloads are not retained.</span>
+      </div>
     </div>
-  </div>
-  {% endif %}
+    {% endif %}
 
-  {% if webhooks %}
-  <div class="table-responsive rounded-3 border">
-    <table class="table tv-table table-hover align-middle mb-0 text-nowrap">
-      <thead>
-        <tr>
-          <th scope="col">#</th>
-          <th scope="col">{{ p1_column_label }}</th>
-          <th scope="col">Calc Strike</th>
-          <th scope="col">Calc Price (S1)</th>
-          <th scope="col">Pair</th>
-          <th scope="col">Spot</th>
-          <th scope="col">ST Time</th>
-          <th scope="col">XM Signal</th>
-          <th scope="col">XM Opp Leg</th>
-          <th scope="col">Valid</th>
-          <th scope="col" class="text-end">Payload JSON</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for item in webhooks %}
-        {% set modal_id = "payloadModal-" ~ loop.index %}
-        <tr>
-          <th scope="row" class="text-secondary tv-mono">{{ loop.index }}</th>
-          <td class="tv-mono">
-            {{ item.get(p1_column) if p1_column and item.get(p1_column) is not none else '—' }}
-          </td>
-          <td class="fw-semibold tv-mono text-dark">{{ item.calc_strike or '—' }}</td>
-          <td class="tv-mono">
-            {% if item.calc_price_s1 is not none %}
-              {{ item.calc_price_s1 }}
-            {% else %}
-              <span class="text-secondary">—</span>
-            {% endif %}
-          </td>
-          <td>
-            <span class="fw-medium">{{ item.pair or '—' }}</span>
-            {% if item.pair_tag is not none %}
-              <span class="badge bg-secondary-subtle text-secondary-emphasis ms-1 tv-mono">{{ item.pair_tag }}</span>
-            {% endif %}
-          </td>
-          <td class="tv-mono">{{ item.spot if item.spot is not none else '—' }}</td>
-          <td class="tv-mono text-secondary">{{ item.st_time or '—' }}</td>
-          <td>
-            {% set sig = item.xm_signal or item.signal %}
-            {% if sig %}
-              {% set sig_upper = sig | string | upper %}
-              {% if 'BUY' in sig_upper or 'CE' in sig_upper or 'LONG' in sig_upper %}
-                <span class="badge rounded-pill bg-success-subtle text-success border border-success-subtle">{{ sig }}</span>
-              {% elif 'SELL' in sig_upper or 'PE' in sig_upper or 'SHORT' in sig_upper %}
-                <span class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle">{{ sig }}</span>
+    {% if webhooks %}
+    <div class="table-wrap">
+      <table class="table signal-table align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">{{ p1_column_label }}</th>
+            <th scope="col">Calc Strike</th>
+            <th scope="col">Calc Price (S1)</th>
+            <th scope="col">Pair</th>
+            <th scope="col">Spot</th>
+            <th scope="col">ST Time</th>
+            <th scope="col">XM Signal</th>
+            <th scope="col">XM Opp Leg</th>
+            <th scope="col">Valid</th>
+            <th scope="col">Payload JSON</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in webhooks %}
+          <tr>
+            <th scope="row">{{ loop.index }}</th>
+
+            <td>
+              {% if p1_column and item.get(p1_column) is not none %}
+                {{ item.get(p1_column) }}
               {% else %}
-                <span class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle">{{ sig }}</span>
+                <span class="cell-muted">—</span>
               {% endif %}
-            {% else %}
-              <span class="text-secondary">—</span>
-            {% endif %}
-          </td>
-          <td class="tv-mono">{{ item.xm_opp_leg or '—' }}</td>
-          <td>
-            {% if item.is_valid is sameas true or item.valid == 'valid' %}
-              <span class="badge rounded-pill text-bg-success">valid</span>
-            {% elif item.is_valid is sameas false or item.valid %}
-              <span class="badge rounded-pill text-bg-danger">{{ item.valid or 'not valid' }}</span>
-            {% else %}
-              <span class="text-secondary">—</span>
-            {% endif %}
-          </td>
-          <td class="text-end">
-            {% if item.parse_status == 'valid_json' %}
-            <button
-              type="button"
-              class="btn btn-sm btn-outline-primary py-1 px-2 fw-semibold"
-              data-bs-toggle="modal"
-              data-bs-target="#{{ modal_id }}"
-            >
-              View JSON
-            </button>
+            </td>
 
-            <!-- Payload Modal -->
-            <div class="modal fade text-start" id="{{ modal_id }}" tabindex="-1" aria-labelledby="{{ modal_id }}-label" aria-hidden="true">
-              <div class="modal-dialog modal-lg modal-dialog-scrollable">
-                <div class="modal-content border-0 shadow">
-                  <div class="modal-header bg-dark text-white">
-                    <div>
-                      <div class="small text-uppercase text-info fw-semibold">Row #{{ loop.index }}</div>
-                      <h5 class="modal-title fs-6 mb-0" id="{{ modal_id }}-label">
-                        Webhook Payload · {{ item.pair or 'Signal' }} ({{ selected_date }})
-                      </h5>
-                    </div>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                  </div>
-                  <div class="modal-body bg-slate-950">
-                    <pre class="tv-json-pre mb-0" id="json-content-{{ loop.index }}">{{ item.dashboard_json }}</pre>
-                  </div>
-                  <div class="modal-footer justify-content-between bg-light">
-                    <button
-                      type="button"
-                      class="btn btn-sm btn-outline-secondary tv-copy-btn"
-                      data-target="json-content-{{ loop.index }}"
-                    >
-                      Copy JSON
-                    </button>
-                    <button type="button" class="btn btn-sm btn-dark" data-bs-dismiss="modal">Close</button>
-                  </div>
+            <td class="cell-strong cell-mono">{{ item.calc_strike or '—' }}</td>
+
+            <td class="cell-mono">
+              {% if item.calc_price_s1 is not none %}
+                {{ item.calc_price_s1 }}
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
+            </td>
+
+            <td>
+              {% if item.pair %}
+                <span class="fw-semibold">{{ item.pair }}</span>
+                {% if item.pair_tag is not none %}
+                  <span class="badge-soft badge-neutral ms-1">{{ item.pair_tag }}</span>
+                {% endif %}
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
+            </td>
+
+            <td class="cell-mono">
+              {% if item.spot is not none %}
+                {{ item.spot }}
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
+            </td>
+
+            <td class="cell-muted">{{ item.st_time or '—' }}</td>
+
+            <td>
+              {% if item.xm_signal %}
+                <span class="fw-semibold">{{ item.xm_signal }}</span>
+              {% elif item.signal %}
+                {{ item.signal }}
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
+            </td>
+
+            <td>{{ item.xm_opp_leg or '—' }}</td>
+
+            <td>
+              {% if item.is_valid is sameas true or item.valid == 'valid' %}
+                <span class="badge-soft badge-valid">
+                  <i class="bi bi-check-circle-fill"></i> valid
+                </span>
+              {% elif item.is_valid is sameas false or item.valid %}
+                <span class="badge-soft badge-invalid">
+                  <i class="bi bi-x-circle-fill"></i> {{ item.valid or 'not valid' }}
+                </span>
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
+            </td>
+
+            <td>
+              {% if item.parse_status == 'valid_json' %}
+              <details class="payload-details">
+                <summary>
+                  <i class="bi bi-chevron-right chev"></i>
+                  <i class="bi bi-braces"></i> View JSON
+                </summary>
+                <div class="payload-wrap">
+                  <button class="copy-btn" type="button" data-copy>
+                    <i class="bi bi-clipboard"></i> Copy
+                  </button>
+                  <pre class="payload">{{ item.dashboard_json }}</pre>
                 </div>
-              </div>
-            </div>
-            {% else %}
-              <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
-                No valid JSON row
-              </span>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% elif not raw_storage_enabled %}
-  <div class="tv-empty-state text-secondary">
-    <div class="fw-semibold text-dark mb-1">No stored signal payloads</div>
-    <div class="small">Raw payload storage is disabled for {{ selected_date }}.</div>
-  </div>
-  {% else %}
-  <div class="tv-empty-state text-secondary">
-    <div class="fw-semibold text-dark mb-1">No webhook rows found</div>
-    <div class="small">No TradingView webhook rows were recorded for {{ selected_date }}.</div>
-  </div>
-  {% endif %}
-</section>
+              </details>
+              {% else %}
+                <span class="badge-soft badge-neutral">
+                  <i class="bi bi-slash-circle"></i> No valid JSON row
+                </span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% elif not raw_storage_enabled %}
+    <div class="empty-state">
+      <i class="bi bi-database-slash"></i>
+      <div class="empty-title">No stored signal payloads</div>
+      <div class="empty-sub">Payload storage is disabled for {{ selected_date }}.</div>
+    </div>
+
+    {% else %}
+    <div class="empty-state">
+      <i class="bi bi-inbox"></i>
+      <div class="empty-title">No TradingView webhook rows found</div>
+      <div class="empty-sub">Nothing was received on {{ selected_date }}. Try another date.</div>
+    </div>
+    {% endif %}
+  </section>
+</div>
 
 <script>
-  document.addEventListener("click", function (event) {
-    const btn = event.target.closest(".tv-copy-btn");
-    if (!btn) return;
+  (function () {
+    document.querySelectorAll('.tv-dashboard [data-copy]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var wrap = btn.closest('.payload-wrap');
+        var pre = wrap ? wrap.querySelector('pre') : null;
+        if (!pre || !navigator.clipboard) return;
 
-    const targetId = btn.getAttribute("data-target");
-    const pre = document.getElementById(targetId);
-    if (!pre || !navigator.clipboard) return;
-
-    const originalText = btn.textContent;
-    navigator.clipboard.writeText(pre.textContent || "").then(function () {
-      btn.textContent = "Copied";
-      btn.classList.remove("btn-outline-secondary");
-      btn.classList.add("btn-success");
-      setTimeout(function () {
-        btn.textContent = originalText;
-        btn.classList.remove("btn-success");
-        btn.classList.add("btn-outline-secondary");
-      }, 1500);
+        navigator.clipboard.writeText(pre.textContent).then(function () {
+          var original = btn.innerHTML;
+          btn.innerHTML = '<i class="bi bi-check2"></i> Copied';
+          setTimeout(function () { btn.innerHTML = original; }, 1400);
+        });
+      });
     });
-  });
+  })();
 </script>
 {% endblock %}
