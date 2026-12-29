@@ -53,7 +53,7 @@ def parse_calc_option_ticker(value):
     if not isinstance(value, str):
         raise ValueError("calc_option_ticker must be a string")
     ticker = value.strip().upper()
-    match = re.fullmatch(r"(NSE|BSE):(NIFTY|SENSEX)(\\d{6})(C|P)(\\d+(?:\\.\\d+)?)", ticker)
+    match = re.fullmatch(r"(NSE|BSE):(NIFTY|SENSEX)(\d{6})(C|P)(\d+(?:\.\d+)?)", ticker)
     if not match:
         raise ValueError("calc_option_ticker has an unsupported format")
     exchange, underlying, expiry_code, side_code, strike_text = match.groups()
