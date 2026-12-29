@@ -1,5 +1,4 @@
 import json
-import os
 import requests
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -61,14 +60,11 @@ def search_instrument_for_webhook(row, metadata):
                 "error_code": "unsupported_underlying",
             }
 
-        api_key = os.getenv("INSTRUMENT_SEARCH_API_KEY", "").strip()
+        api_key = settings.INSTRUMENT_SEARCH_API_KEY.strip()
         if not api_key:
             raise RuntimeError("Instrument search API key is not configured")
 
-        base_url = os.getenv(
-            "INSTRUMENT_SEARCH_BASE_URL",
-            "https://ng7.up.railway.app",
-        ).rstrip("/")
+        base_url = settings.INSTRUMENT_SEARCH_BASE_URL.rstrip("/")
         endpoint = f"{base_url}/api/upstox/search"
         response = requests.get(
             endpoint,
@@ -77,7 +73,7 @@ def search_instrument_for_webhook(row, metadata):
                 "X-API-Key": api_key,
             },
             params={"query": query, "records": 30, "page_number": 1},
-            timeout=float(os.getenv("INSTRUMENT_SEARCH_TIMEOUT_SECONDS", "20")),
+            timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         payload = response.json()
