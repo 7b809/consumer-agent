@@ -29,6 +29,14 @@ class Settings:
     INSTRUMENT_SEARCH_TIMEOUT_SECONDS = float(os.getenv("INSTRUMENT_SEARCH_TIMEOUT_SECONDS", "20"))
     UPSTOX_ACCESS_TOKEN = os.getenv("UPSTOX_ACCESS_TOKEN", "")
 
+    # Shared Sandbox host; future order/exit endpoints can use this base URL.
+    SANDBOX_ORDER_URL = os.getenv("SANDBOX_ORDER_URL", "https://sandbox.novag7.in").rstrip("/")
+    SANDBOX_API_TOKEN = os.getenv("SANDBOX_API_TOKEN", "")
+    SANDBOX_ORDER_LOT = int(os.getenv("SANDBOX_ORDER_LOT", "1"))
+    SANDBOX_ORDER_TAG_PREFIX = os.getenv("SANDBOX_ORDER_TAG_PREFIX", "alert").strip() or "alert"
+    SANDBOX_ORDER_TIMEOUT_SECONDS = float(os.getenv("SANDBOX_ORDER_TIMEOUT_SECONDS", "15"))
+    MONGO_ORDER_COLLECTION = os.getenv("MONGO_ORDER_COLLECTION", "sandbox_order_placements")
+
     # When true, each parsed payload and its request metadata are appended to
     # the date's raw_requests array. The original HTTP body is never persisted.
     SAVE_RAW_WEBHOOK_DATA = env_bool("SAVE_RAW_WEBHOOK_DATA", True)
