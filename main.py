@@ -67,82 +67,125 @@ def compact_selected_instrument(instrument):
 
 
 def search_instrument_for_webhook(row, metadata):
-    """Search Upstox and retain a compact instrument record for the matching underlying."""
+    """Search Upstox and return a flat, compact instrument record."""
     calc_strike = row.get("calc_strike")
     symbol = metadata.get("symbol", row.get("symbol"))
     try:
         query = build_instrument_search_query(calc_strike)
-        symbol_text = str(symbol or "").strip().upper()
-        underlying = symbol_text.split(":")[-1].strip()
+        underlying = str(symbol or "").strip().upper().split(":")[-1].strip()
         expected_underlying = normalize_underlying(underlying)
         if expected_underlying not in {"NIFTY", "SENSEX"}:
-            return {
-                "status": "error",
-                "query": query,
-                "underlying_symbol": underlying or None,
-                "error_code": "unsupported_underlying",
-            }
-
+            return {"status": "error", "query": query, "underlying_symbol": underlying or None, "instrument_error_code": "unsupported_underlying"}
         api_key = settings.INSTRUMENT_SEARCH_API_KEY.strip()
         if not api_key:
             raise RuntimeError("Instrument search API key is not configured")
-
-        base_url = settings.INSTRUMENT_SEARCH_BASE_URL.rstrip("/")
-        endpoint = f"{base_url}/api/upstox/search"
-        response = requests.get(
-            endpoint,
-            headers={
-                "Accept": "application/json",
-                "X-API-Key": api_key,
-            },
-            params={"query": query, "records": 30, "page_number": 1},
-            timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS,
-        )
+        endpoint = f"{settings.INSTRUMENT_SEARCH_BASE_URL.rstrip(chr(47))}/api/upstox/search"
+        response = requests.get(endpoint, headers={"Accept": "application/json", "X-API-Key": api_key}, params={"query": query, "records": 30, "page_number": 1}, timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS)
         response.raise_for_status()
         payload = response.json()
         results = payload.get("data", []) if isinstance(payload, dict) else []
         if not isinstance(results, list):
             raise ValueError("Instrument search response data is not a list")
-
-        selected = next(
-            (
-                item for item in results
-                if isinstance(item, dict)
-                and normalize_underlying(item.get("underlying_symbol")) == expected_underlying
-            ),
-            None,
-        )
+        selected = next((item for item in results if isinstance(item, dict) and normalize_underlying(item.get("underlying_symbol")) == expected_underlying), None)
         if selected is None:
-            return {
-                "status": "not_found",
-                "query": query,
-                "underlying_symbol": underlying,
-                "selected_instrument": None,
-            }
-
-        return {
-            "status": "success",
-            "query": query,
-            "underlying_symbol": underlying,
-            "selected_instrument": compact_selected_instrument(selected),
-        }
+            return {"status": "not_found", "query": query, "underlying_symbol": underlying, "instrument_error_code": "instrument_not_found"}
+        result = {"status": "success", "query": query, "underlying_symbol": underlying}
+        result.update(compact_selected_instrument(selected))
+        return result
     except requests.RequestException as exc:
         log_safe_error(logger, "Instrument search HTTP request", exc, __file__)
-        return {
-            "status": "error",
-            "query": locals().get("query"),
-            "underlying_symbol": locals().get("underlying"),
-            "error_code": "http_request_failed",
-        }
+        return {"status": "error", "query": locals().get("query"), "underlying_symbol": locals().get("underlying"), "instrument_error_code": "http_request_failed"}
     except (ValueError, RuntimeError, TypeError) as exc:
         log_safe_error(logger, "Instrument search processing", exc, __file__)
-        return {
-            "status": "error",
-            "query": locals().get("query"),
-            "underlying_symbol": locals().get("underlying"),
-            "error_code": "invalid_configuration_or_response",
-        }
+        return {"status": "error", "query": locals().get("query"), "underlying_symbol": locals().get("underlying"), "instrument_error_code": "invalid_configuration_or_response"}
 
+def _sdk_response_candles(response):
+    """Read candle arrays from Upstox SDK model or dictionary responses."""
+    data = getattr(response, "data", None)
+    if data is None and isinstance(response, dict):
+        data = response.get("data")
+    candles = getattr(data, "candles", None)
+    if candles is None and isinstance(data, dict):
+        candles = data.get("candles")
+    if candles is None and isinstance(response, dict):
+        candles = response.get("candles")
+    return candles if isinstance(candles, list) else []
+
+def _upstox_history_api():
+    token = settings.UPSTOX_ACCESS_TOKEN.strip()
+    if not token:
+        raise RuntimeError("UPSTOX_ACCESS_TOKEN is not configured")
+    configuration = upstox_client.Configuration()
+    configuration.access_token = token
+    return upstox_client.HistoryV3Api(upstox_client.ApiClient(configuration))
+
+def _record_date_and_time(record):
+    date_value = record.get("date")
+    if not date_value and record.get("session_ymd"):
+        date_value = str(record["session_ymd"])
+    date_value = str(date_value or "").strip()
+    if len(date_value) == 8 and date_value.isdigit():
+        date_value = date_value[:4] + "-" + date_value[4:6] + "-" + date_value[6:]
+    st_time = str(record.get("st_time") or "").strip()
+    if not date_value or not st_time:
+        raise ValueError("Webhook date or st_time is missing")
+    target = datetime.fromisoformat(date_value + "T" + st_time)
+    return target.replace(tzinfo=IST)
+
+def _find_exact_candle(candles, target_ist):
+    for candle in candles:
+        if not isinstance(candle, (list, tuple)) or len(candle) < 5:
+            continue
+        try:
+            timestamp = datetime.fromisoformat(str(candle[0]))
+            timestamp = timestamp.replace(tzinfo=IST) if timestamp.tzinfo is None else timestamp.astimezone(IST)
+            if timestamp != target_ist:
+                continue
+            values = [float(candle[index]) for index in range(1, 5)]
+            open_price, high_price, low_price, close_price = values
+            if not all(value > 0 and value < float("inf") for value in values):
+                continue
+            if high_price < max(open_price, close_price, low_price) or low_price > min(open_price, close_price, high_price):
+                continue
+            return timestamp, open_price, high_price, low_price, close_price
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
+    return None
+
+def fetch_candle_data_for_record(record, historical=False):
+    """Fetch the selected option 1-minute candle and calculate S1."""
+    instrument_key = record.get("instrument_key")
+    if not instrument_key:
+        return {"candle_status": "skipped", "candle_error_code": "instrument_key_missing"}
+    try:
+        target_ist = _record_date_and_time(record)
+        api = _upstox_history_api()
+        if historical:
+            date_text = target_ist.date().isoformat()
+            response = api.get_historical_candle_data1(instrument_key, "minutes", "1", date_text, date_text)
+        else:
+            response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
+        match = _find_exact_candle(_sdk_response_candles(response), target_ist)
+        if match is None:
+            return {"candle_status": "not_found", "candle_error_code": "exact_candle_not_found"}
+        timestamp, open_price, high_price, low_price, close_price = match
+        pivot = (high_price + low_price + close_price) / 3
+        s1 = round((2 * pivot) - high_price, 2)
+        return {"candle_status": "success", "candle_timestamp": timestamp.isoformat(), "candle_data": f"O:{open_price:.2f} H:{high_price:.2f} L:{low_price:.2f} C:{close_price:.2f}", "calc_s1": s1}
+    except Exception as exc:
+        log_safe_error(logger, "Upstox option candle fetch", exc, __file__)
+        return {"candle_status": "error", "candle_error_code": "historical_candle_fetch_failed" if historical else "intraday_candle_fetch_failed"}
+
+def flatten_legacy_instrument_search(record):
+    """Convert an earlier nested search object to root-level instrument fields."""
+    search = record.get("instrument_search")
+    if not isinstance(search, dict):
+        return {}
+    flattened = {key: search[key] for key in ("status", "query", "underlying_symbol") if key in search}
+    selected = search.get("selected_instrument")
+    if isinstance(selected, dict):
+        flattened.update(compact_selected_instrument(selected))
+    return flattened
 
 client = None
 
@@ -302,16 +345,22 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
     }
     # Keep instrument resolution independently of raw payload storage so every
     # webhook has a persisted search outcome, even when raw storage is disabled.
-    update["$push"] = {
-        "instrument_searches": {
-            "request_id": request_id,
-            "received_at": received_utc,
-            "received_at_ist": received_ist.isoformat(),
-            "symbol": metadata.get("symbol", row.get("symbol")),
-            "calc_strike": row.get("calc_strike"),
-            "instrument_search": row.get("instrument_search"),
-        }
+    search_snapshot = {
+        key: row[key] for key in (
+            "status", "query", "underlying_symbol", "instrument_key", "trading_symbol",
+            "name", "exchange", "expiry", "instrument_type", "strike_price", "lot_size",
+            "underlying_key", "candle_status", "candle_timestamp", "candle_data", "calc_s1",
+            "instrument_error_code", "candle_error_code",
+        ) if key in row
     }
+    search_snapshot.update({
+        "request_id": request_id, "received_at": received_utc,
+        "received_at_ist": received_ist.isoformat(),
+        "symbol": metadata.get("symbol", row.get("symbol")),
+        "calc_strike": row.get("calc_strike"), "st_time": row.get("st_time"),
+        "date": metadata.get("date", row.get("date")),
+    })
+    update["$push"] = {"instrument_searches": search_snapshot}
     if settings.SAVE_RAW_WEBHOOK_DATA:
         update["$push"]["raw_requests"] = request_entry
 
@@ -356,7 +405,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Agent C1 TradingView Payload Collector",
-    version="3.5.0",
+    version="3.6.0",
     lifespan=lifespan,
 )
 
@@ -459,7 +508,12 @@ async def receive_tradingview_webhook(request: Request):
 
     # Search is deliberately best-effort: a lookup failure must never discard
     # an otherwise valid TradingView webhook.
-    row["instrument_search"] = search_instrument_for_webhook(row, metadata)
+    instrument_result = search_instrument_for_webhook(row, metadata)
+    row.update(instrument_result)
+    if row.get("status") == "success":
+        row.update(fetch_candle_data_for_record(row, historical=False))
+    else:
+        row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
 
     try:
         saved = save_webhook_request(
