@@ -162,14 +162,17 @@ def fetch_candle_data_for_record(record, historical=False):
     try:
         target_ist = _record_date_and_time(record)
         api = _upstox_history_api()
-        if historical:
-            from_date = target_ist.date()
-            to_date = (from_date + timedelta(days=1)).isoformat()
+        # Upstox requires the intraday endpoint for the current IST trading date.
+        # Historical V3 is used only for dates before today.
+        if target_ist.date() == current_ist().date():
+            response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
+        elif historical:
+            date_text = target_ist.date().isoformat()
             response = api.get_historical_candle_data1(
-                instrument_key, "minutes", "1", to_date, from_date.isoformat()
+                instrument_key, "minutes", "1", date_text, date_text
             )
         else:
-            response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
+            return {"candle_status": "error", "candle_error_code": "historical_date_requires_backfill_mode"}
         match = _find_exact_candle(_sdk_response_candles(response), target_ist)
         if match is None:
             return {"candle_status": "not_found", "candle_error_code": "exact_candle_not_found"}
