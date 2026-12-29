@@ -32,6 +32,8 @@ class Settings:
     # Shared Sandbox host; future order/exit endpoints can use this base URL.
     SANDBOX_ORDER_URL = os.getenv("SANDBOX_ORDER_URL", "https://sandbox.novag7.in").rstrip("/")
     SANDBOX_API_TOKEN = os.getenv("SANDBOX_API_TOKEN", "")
+    # Explicit opt-in: order placement stays disabled unless this flag is true.
+    SANDBOX_ORDERS_ENABLED = env_bool("SANDBOX_ORDERS_ENABLED", False)
     SANDBOX_ORDER_LOT = int(os.getenv("SANDBOX_ORDER_LOT", "1"))
     SANDBOX_ORDER_TAG_PREFIX = os.getenv("SANDBOX_ORDER_TAG_PREFIX", "alert").strip() or "alert"
     SANDBOX_ORDER_TIMEOUT_SECONDS = float(os.getenv("SANDBOX_ORDER_TIMEOUT_SECONDS", "15"))
