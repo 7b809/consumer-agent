@@ -176,3 +176,50 @@ Existing successful and `not_found` results are skipped. Records with status
 `error` are also skipped by default; use `--retry-errors` to retry them.
 Records missing `symbol` or `calc_strike` are skipped and reported. The script
 requires the same MongoDB and instrument-search environment variables as the app.
+
+
+## Compact instrument search records
+
+Successful instrument searches store only these fields under
+`instrument_search.selected_instrument`:
+
+- `instrument_key`
+- `trading_symbol`
+- `name`
+- `exchange`
+- `expiry`
+- `instrument_type`
+- `strike_price`
+- `lot_size`
+- `underlying_key`
+
+The exchange token and other unneeded API response fields are not persisted.
+The search envelope still includes `status`, `query`, and
+`underlying_symbol`.
+
+### Compact existing historical records
+
+The migration script compacts existing results in both `raw_requests` and
+`instrument_searches`. It does not call the instrument search API.
+
+Dry-run first:
+
+```bash
+python scripts/compact_instrument_search.py
+```
+
+Apply the migration:
+
+```bash
+python scripts/compact_instrument_search.py --apply
+```
+
+To process one daily document:
+
+```bash
+python scripts/compact_instrument_search.py --date 2026-12-29 --apply
+```
+
+The migration changes only each existing
+`instrument_search.selected_instrument` object. Other webhook fields,
+search status/query metadata, counters, and daily document data are preserved.
