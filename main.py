@@ -1,7 +1,7 @@
 import json
 import requests
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -163,8 +163,11 @@ def fetch_candle_data_for_record(record, historical=False):
         target_ist = _record_date_and_time(record)
         api = _upstox_history_api()
         if historical:
-            date_text = target_ist.date().isoformat()
-            response = api.get_historical_candle_data1(instrument_key, "minutes", "1", date_text, date_text)
+            from_date = target_ist.date()
+            to_date = (from_date + timedelta(days=1)).isoformat()
+            response = api.get_historical_candle_data1(
+                instrument_key, "minutes", "1", to_date, from_date.isoformat()
+            )
         else:
             response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
         match = _find_exact_candle(_sdk_response_candles(response), target_ist)
