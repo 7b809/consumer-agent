@@ -76,9 +76,13 @@ def validate_calc_option_ticker(row, metadata):
     if abs(parsed["strike_price"] - float(strike_text)) > 0.000001:
         raise ValueError("calc_option_ticker strike does not match calc_strike")
     symbol = metadata.get("symbol", row.get("symbol"))
-    underlying = str(symbol or "").strip().upper().split(":")[-1].strip()
+    symbol_text = str(symbol or "").strip().upper()
+    underlying = symbol_text.split(":")[-1].strip()
+    expected_exchange = symbol_text.split(":", 1)[0] if ":" in symbol_text else None
     if parsed["underlying"] != normalize_underlying(underlying):
         raise ValueError("calc_option_ticker underlying does not match metadata.symbol")
+    if expected_exchange and parsed["exchange"] != expected_exchange:
+        raise ValueError("calc_option_ticker exchange does not match metadata.symbol")
     return parsed
 def compact_selected_instrument(instrument):
     """Return only the instrument fields required by downstream trading workflows."""
@@ -143,16 +147,29 @@ def search_instrument_for_webhook(row, metadata):
             if abs(item_strike - expected_strike) > 0.000001 or item_type != expected_type or not item.get("instrument_key"):
                 continue
             candidates.append(item)
+        expiry_validation_status = "not_applicable"
         if ticker_identity:
-            def expiry_matches(item):
+            def parsed_expiry_code(item):
+                raw_expiry = item.get("expiry")
+                if raw_expiry in (None, ""):
+                    return None
                 try:
-                    expiry_date = datetime.fromisoformat(str(item.get("expiry"))[:10]).date()
-                    return expiry_date.strftime("%y%m%d") == ticker_identity["expiry_code"]
+                    return datetime.fromisoformat(str(raw_expiry)[:10]).date().strftime("%y%m%d")
                 except (TypeError, ValueError):
-                    return False
-            matched_expiry = [item for item in candidates if expiry_matches(item)]
-            if matched_expiry:
-                candidates = matched_expiry
+                    return None
+
+            known_expiries = [(item, parsed_expiry_code(item)) for item in candidates]
+            known_expiries = [(item, code) for item, code in known_expiries if code]
+            if known_expiries:
+                candidates = [
+                    item for item, code in known_expiries
+                    if code == ticker_identity["expiry_code"]
+                ]
+                expiry_validation_status = "validated" if candidates else "mismatch"
+            else:
+                # Keep backward compatibility with search APIs that omit expiry,
+                # but never claim that expiry was verified.
+                expiry_validation_status = "metadata_unavailable"
         selected = candidates[0] if candidates else None
         if selected is None:
             return {"status": "not_found", "query": query, "underlying_symbol": underlying,
@@ -162,7 +179,7 @@ def search_instrument_for_webhook(row, metadata):
         if ticker_identity:
             result.update({"calc_option_ticker": ticker_identity["ticker"],
                            "ticker_expiry_code": ticker_identity["expiry_code"],
-                           "ticker_validation_status": "validated"})
+                           "ticker_validation_status": expiry_validation_status})
         return result
     except requests.RequestException as exc:
         log_safe_error(logger, "Instrument search HTTP request", exc, __file__)
