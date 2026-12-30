@@ -264,36 +264,91 @@ def _record_date_and_time(record):
     return target.astimezone(IST)
 
 
+def _parse_valid_candle(candle):
+    """Parse one Upstox candle and reject malformed or invalid OHLC values."""
+    if not isinstance(candle, (list, tuple)) or len(candle) < 5:
+        return None
+    try:
+        raw_timestamp = str(candle[0])
+        timestamp = datetime.fromisoformat(raw_timestamp)
+        timezone_aware = timestamp.tzinfo is not None
+        timestamp = timestamp.replace(tzinfo=IST) if not timezone_aware else timestamp.astimezone(IST)
+        values = [float(candle[index]) for index in range(1, 5)]
+        open_price, high_price, low_price, close_price = values
+        if not all(value > 0 and value < float("inf") for value in values):
+            return None
+        if high_price < max(open_price, close_price, low_price) or low_price > min(open_price, close_price, high_price):
+            return None
+        return {
+            "timestamp": timestamp,
+            "open": open_price,
+            "high": high_price,
+            "low": low_price,
+            "close": close_price,
+            "timezone_aware": timezone_aware,
+            "raw_timestamp": raw_timestamp,
+        }
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
 def _find_exact_candle(candles, target_ist):
     for candle in candles:
-        if not isinstance(candle, (list, tuple)) or len(candle) < 5:
-            continue
-        try:
-            timestamp = datetime.fromisoformat(str(candle[0]))
-            timestamp = timestamp.replace(tzinfo=IST) if timestamp.tzinfo is None else timestamp.astimezone(IST)
-            if timestamp != target_ist:
-                continue
-            values = [float(candle[index]) for index in range(1, 5)]
-            open_price, high_price, low_price, close_price = values
-            if not all(value > 0 and value < float("inf") for value in values):
-                continue
-            if high_price < max(open_price, close_price, low_price) or low_price > min(open_price, close_price, high_price):
-                continue
-            return timestamp, open_price, high_price, low_price, close_price
-        except (TypeError, ValueError, IndexError, OverflowError):
-            continue
+        parsed = _parse_valid_candle(candle)
+        if parsed and parsed["timestamp"] == target_ist:
+            return parsed
     return None
 
 
+def _find_latest_prior_candle(candles, target_ist):
+    """Return the latest valid same-day candle strictly before target_ist."""
+    eligible = []
+    for candle in candles:
+        parsed = _parse_valid_candle(candle)
+        if not parsed:
+            continue
+        timestamp = parsed["timestamp"]
+        if timestamp.date() == target_ist.date() and timestamp < target_ist:
+            eligible.append(parsed)
+    return max(eligible, key=lambda item: item["timestamp"]) if eligible else None
+
+
+def _candle_diagnostic_summary(candles, target_ist):
+    parsed = []
+    raw_timestamps = []
+    timezone_flags = []
+    for candle in candles:
+        if isinstance(candle, (list, tuple)) and candle:
+            try:
+                raw = str(candle[0])
+                raw_timestamps.append(raw)
+                dt = datetime.fromisoformat(raw)
+                timezone_flags.append(dt.tzinfo is not None)
+                dt = dt.replace(tzinfo=IST) if dt.tzinfo is None else dt.astimezone(IST)
+                parsed.append(dt)
+            except (TypeError, ValueError, OverflowError):
+                continue
+    closest = min(parsed, key=lambda dt: abs((dt - target_ist).total_seconds())) if parsed else None
+    return {
+        "candle_count": len(candles),
+        "first_timestamp": raw_timestamps[0] if raw_timestamps else None,
+        "last_timestamp": raw_timestamps[-1] if raw_timestamps else None,
+        "timestamps_timezone_aware": sorted(set(timezone_flags)) if timezone_flags else [],
+        "closest_timestamp": closest.isoformat() if closest else None,
+    }
+
+
 def fetch_candle_data_for_record(record, historical=False):
-    """Fetch the selected option 1-minute candle and calculate S1."""
+    """Fetch a 1-minute option candle; use prior available intraday candle as fallback."""
     instrument_key = record.get("instrument_key")
     if not instrument_key:
         return {"candle_status": "skipped", "candle_error_code": "instrument_key_missing"}
+    target_ist = None
     try:
         target_ist = _record_date_and_time(record)
         api = _upstox_history_api()
-        if target_ist.date() == current_ist().date():
+        is_intraday = target_ist.date() == current_ist().date()
+        if is_intraday:
             response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
         elif historical:
             date_text = target_ist.date().isoformat()
@@ -301,15 +356,67 @@ def fetch_candle_data_for_record(record, historical=False):
                 instrument_key, "minutes", "1", date_text, date_text
             )
         else:
-            return {"candle_status": "error", "candle_error_code": "historical_date_requires_backfill_mode"}
-        match = _find_exact_candle(_sdk_response_candles(response), target_ist)
+            return {
+                "candle_status": "error",
+                "candle_error_code": "historical_date_requires_backfill_mode",
+            }
+
+        candles = _sdk_response_candles(response)
+        exact_match = _find_exact_candle(candles, target_ist)
+        match = exact_match
+        match_type = "exact_match" if exact_match else None
+
+        if match is None and is_intraday:
+            match = _find_latest_prior_candle(candles, target_ist)
+            if match is not None:
+                match_type = "fallback_latest_available"
+
         if match is None:
-            return {"candle_status": "not_found", "candle_error_code": "exact_candle_not_found"}
-        timestamp, open_price, high_price, low_price, close_price = match
+            diagnostics = _candle_diagnostic_summary(candles, target_ist)
+            logger.warning(
+                "Upstox candle lookup not found instrument_key=%s webhook_date=%s st_time=%s "
+                "target_ist=%s candle_count=%s first_timestamp=%s last_timestamp=%s "
+                "timestamps_timezone_aware=%s closest_timestamp=%s historical=%s",
+                instrument_key, record.get("date") or record.get("session_ymd"),
+                record.get("st_time"), target_ist.isoformat(), diagnostics["candle_count"],
+                diagnostics["first_timestamp"], diagnostics["last_timestamp"],
+                diagnostics["timestamps_timezone_aware"], diagnostics["closest_timestamp"],
+                historical,
+            )
+            return {
+                "candle_status": "not_found",
+                "candle_error_code": "exact_candle_not_found",
+                "requested_candle_timestamp": target_ist.isoformat(),
+                "selected_candle_timestamp": None,
+                "candle_match_type": "not_found",
+            }
+
+        timestamp = match["timestamp"]
+        open_price, high_price, low_price, close_price = (
+            match["open"], match["high"], match["low"], match["close"]
+        )
         pivot = (high_price + low_price + close_price) / 3
         s1 = round((2 * pivot) - high_price, 2)
+
+        if match_type == "fallback_latest_available":
+            diagnostics = _candle_diagnostic_summary(candles, target_ist)
+            logger.warning(
+                "Upstox candle fallback used instrument_key=%s webhook_date=%s st_time=%s "
+                "requested_timestamp=%s selected_timestamp=%s candle_count=%s "
+                "first_timestamp=%s last_timestamp=%s timestamps_timezone_aware=%s "
+                "closest_timestamp=%s",
+                instrument_key, record.get("date") or record.get("session_ymd"),
+                record.get("st_time"), target_ist.isoformat(), timestamp.isoformat(),
+                diagnostics["candle_count"], diagnostics["first_timestamp"],
+                diagnostics["last_timestamp"], diagnostics["timestamps_timezone_aware"],
+                diagnostics["closest_timestamp"],
+            )
+
         return {
-            "candle_status": "success",
+            "candle_status": match_type,
+            "candle_match_type": match_type,
+            "requested_candle_timestamp": target_ist.isoformat(),
+            "selected_candle_timestamp": timestamp.isoformat(),
             "candle_timestamp": timestamp.isoformat(),
             "candle_data": f"O:{open_price:.2f} H:{high_price:.2f} L:{low_price:.2f} C:{close_price:.2f}",
             "calc_s1": s1,
@@ -319,6 +426,9 @@ def fetch_candle_data_for_record(record, historical=False):
         return {
             "candle_status": "error",
             "candle_error_code": "historical_candle_fetch_failed" if historical else "intraday_candle_fetch_failed",
+            "requested_candle_timestamp": target_ist.isoformat() if target_ist else None,
+            "selected_candle_timestamp": None,
+            "candle_match_type": "error",
         }
 
 
@@ -740,7 +850,8 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
             "status", "query", "underlying_symbol", "instrument_key", "trading_symbol",
             "calc_option_ticker", "ticker_expiry_code", "ticker_validation_status",
             "name", "exchange", "expiry", "instrument_type", "strike_price", "lot_size",
-            "underlying_key", "candle_status", "candle_timestamp", "candle_data", "calc_s1",
+            "underlying_key", "candle_status", "candle_timestamp", "requested_candle_timestamp",
+            "selected_candle_timestamp", "candle_match_type", "candle_data", "calc_s1",
             "instrument_error_code", "candle_error_code",
         ) if key in row
     }
