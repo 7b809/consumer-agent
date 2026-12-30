@@ -691,8 +691,8 @@
             <th scope="row" data-row-num>{{ loop.index }}</th>
 
             <td>
-              {% if p1_column and item.get(p1_column) is not none %}
-                {{ item.get(p1_column) }}
+              {% if item.p1_display_value is not none %}
+                {{ item.p1_display_value }}
               {% else %}
                 <span class="cell-muted">—</span>
               {% endif %}
@@ -785,10 +785,10 @@
             <td class="cell-mono">{{ item.order_tag or '—' }}</td>
             <td class="cell-mono">{{ item.order_http_status or '—' }}</td>
             <td>
-              {% if item.order_response is not none %}
+              {% if item.order_response_json %}
                 <details class="payload-details">
                   <summary><i class="bi bi-chevron-right chev"></i><i class="bi bi-braces"></i> View response</summary>
-                  <div class="payload-wrap"><pre class="payload">{{ item.order_response|tojson(indent=2) }}</pre></div>
+                  <div class="payload-wrap"><pre class="payload">{{ item.order_response_json }}</pre></div>
                 </details>
               {% else %}<span class="cell-muted">—</span>{% endif %}
             </td>
