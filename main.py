@@ -976,16 +976,22 @@ def dashboard(
         settings.SAVE_RAW_WEBHOOK_DATA,
     )
 
-    # Join the selected date's order records back onto webhook rows for display.
+    # Resolve dynamic P1 values in Python rather than relying on dynamic Jinja
+    # attribute lookup. Missing values are represented explicitly for the template.
+    for item in dashboard_requests:
+        item["p1_display_value"] = item.get(p1_column) if p1_column else None
+
+    # Join daily order records and prepare JSON-safe response text before rendering.
+    # This prevents BSON values or missing response fields from breaking Jinja's tojson.
     try:
         daily_orders_doc = order_placement_collection().find_one(
             {"_id": selected_date},
             {"orders": 1},
         ) or {}
         orders_by_tag = {
-            item.get("tag"): item
-            for item in daily_orders_doc.get("orders", [])
-            if isinstance(item, dict) and item.get("tag")
+            order.get("tag"): order
+            for order in daily_orders_doc.get("orders", [])
+            if isinstance(order, dict) and order.get("tag")
         }
         for item in dashboard_requests:
             order = orders_by_tag.get(item.get("order_tag"))
@@ -998,6 +1004,16 @@ def dashboard(
     except Exception as exc:
         log_safe_error(logger, "Dashboard daily order lookup", exc, __file__)
         # Dashboard rendering must remain available if the order collection is unavailable.
+
+    for item in dashboard_requests:
+        try:
+            item["order_response_json"] = (
+                json.dumps(item.get("order_response"), ensure_ascii=False, indent=2, default=str)
+                if item.get("order_response") is not None else None
+            )
+        except (TypeError, ValueError) as exc:
+            log_safe_error(logger, "Dashboard order response JSON formatting", exc, __file__)
+            item["order_response_json"] = '{"error":"Unable to format order response"}'
 
     logger.info(
         "Daily webhook dashboard viewed date=%s request_count=%s raw_saved=%s",
