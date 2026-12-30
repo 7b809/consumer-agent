@@ -642,7 +642,7 @@
             <th scope="col">Instrument Key</th>
             <th scope="col">Candle Status</th>
             <th scope="col">Option Candle (O/H/L/C)</th>
-            <th scope="col">Candle Timestamp</th>
+            <th scope="col">Requested / Selected Candle</th>
             <th scope="col">Backend Calculated S1</th>
             <th scope="col">Calc Price (S1)</th>
             <th scope="col">Pair</th>
@@ -693,8 +693,10 @@
             <td class="cell-mono">{{ item.get('instrument_key') or '—' }}</td>
 
             <td>
-              {% if candle_status == 'success' %}
-                <span class="badge-soft badge-valid">success</span>
+              {% if candle_status == 'exact_match' or candle_status == 'success' %}
+                <span class="badge-soft badge-valid">exact_match</span>
+              {% elif candle_status == 'fallback_latest_available' %}
+                <span class="badge-soft badge-neutral">fallback_latest_available</span>
               {% elif candle_status %}
                 <span class="badge-soft badge-invalid">{{ candle_status }}</span>
                 {% if item.get('candle_error_code') %}
@@ -706,7 +708,13 @@
             </td>
 
             <td class="cell-mono">{{ item.get('candle_data') or '—' }}</td>
-            <td class="cell-mono">{{ item.get('candle_timestamp') or '—' }}</td>
+            <td class="cell-mono">
+              <div><span class="cell-muted small">Requested:</span> {{ item.get('requested_candle_timestamp') or item.get('candle_timestamp') or '—' }}</div>
+              <div><span class="cell-muted small">Selected:</span> {{ item.get('selected_candle_timestamp') or item.get('candle_timestamp') or '—' }}</div>
+              {% if item.get('candle_match_type') == 'fallback_latest_available' %}
+                <span class="badge-soft badge-neutral mt-1">Previous available candle used</span>
+              {% endif %}
+            </td>
             <td class="cell-mono cell-strong">{{ item.get('calc_s1_display') or '—' }}</td>
 
             <td class="cell-mono">
