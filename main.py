@@ -1115,7 +1115,7 @@ def dashboard(
             projection={"_id": 1},
         )
         selected_date = latest_nonempty.get("_id") if latest_nonempty else today
-
+ 
     try:
         datetime.strptime(selected_date, "%Y-%m-%d")
     except (TypeError, ValueError):
