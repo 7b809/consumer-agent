@@ -1,10 +1,11 @@
 import json
-import requests
+import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import requests
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,6 +19,17 @@ from core.logger import get_logger, log_safe_error
 
 logger = get_logger(__file__)
 IST = ZoneInfo("Asia/Kolkata")
+
+PROTECTED_REQUEST_KEYS = {
+    "request_id",
+    "received_at",
+    "received_at_ist",
+    "http_method",
+    "request_path",
+    "content_type",
+    "parse_status",
+    "payload_format",
+}
 
 
 def normalize_underlying(value):
@@ -48,6 +60,7 @@ def build_instrument_search_query(calc_strike):
 def parse_calc_option_ticker(value):
     """Parse TradingView ticker such as NSE:NIFTY261229P25350."""
     import re
+
     if value in (None, ""):
         return None
     if not isinstance(value, str):
@@ -60,9 +73,15 @@ def parse_calc_option_ticker(value):
     strike = float(strike_text)
     if not (strike > 0 and strike < float("inf")):
         raise ValueError("calc_option_ticker contains an invalid strike")
-    return {"ticker": ticker, "exchange": exchange, "underlying": normalize_underlying(underlying),
-            "expiry_code": expiry_code, "option_type": "CE" if side_code == "C" else "PE",
-            "strike_price": strike}
+    return {
+        "ticker": ticker,
+        "exchange": exchange,
+        "underlying": normalize_underlying(underlying),
+        "expiry_code": expiry_code,
+        "option_type": "CE" if side_code == "C" else "PE",
+        "strike_price": strike,
+    }
+
 
 def validate_calc_option_ticker(row, metadata):
     """Ensure ticker strike/side/underlying agree with the calculated option."""
@@ -84,6 +103,8 @@ def validate_calc_option_ticker(row, metadata):
     if expected_exchange and parsed["exchange"] != expected_exchange:
         raise ValueError("calc_option_ticker exchange does not match metadata.symbol")
     return parsed
+
+
 def compact_selected_instrument(instrument):
     """Return only the instrument fields required by downstream trading workflows."""
     if not isinstance(instrument, dict):
@@ -100,31 +121,37 @@ def compact_selected_instrument(instrument):
         "lot_size",
         "underlying_key",
     )
-    return {
-        field: instrument[field]
-        for field in allowed_fields
-        if field in instrument
-    }
+    return {field: instrument[field] for field in allowed_fields if field in instrument}
 
 
 def search_instrument_for_webhook(row, metadata):
     """Search Upstox and return a compact, identity-checked option record."""
     calc_strike = row.get("calc_strike")
     symbol = metadata.get("symbol", row.get("symbol"))
+    query = None
+    underlying = None
     try:
         query = build_instrument_search_query(calc_strike)
         ticker_identity = validate_calc_option_ticker(row, metadata)
         underlying = str(symbol or "").strip().upper().split(":")[-1].strip()
         expected_underlying = normalize_underlying(underlying)
         if expected_underlying not in {"NIFTY", "SENSEX"}:
-            return {"status": "error", "query": query, "underlying_symbol": underlying or None, "instrument_error_code": "unsupported_underlying"}
-        api_key = settings.INSTRUMENT_SEARCH_API_KEY.strip()
+            return {
+                "status": "error",
+                "query": query,
+                "underlying_symbol": underlying or None,
+                "instrument_error_code": "unsupported_underlying",
+            }
+        api_key = (settings.INSTRUMENT_SEARCH_API_KEY or "").strip()
         if not api_key:
             raise RuntimeError("Instrument search API key is not configured")
         endpoint = settings.INSTRUMENT_SEARCH_BASE_URL.rstrip("/") + "/api/upstox/search"
-        response = requests.get(endpoint, headers={"Accept": "application/json", "X-API-Key": api_key},
-                                params={"query": query, "records": 30, "page_number": 1},
-                                timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS)
+        response = requests.get(
+            endpoint,
+            headers={"Accept": "application/json", "X-API-Key": api_key},
+            params={"query": query, "records": 30, "page_number": 1},
+            timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS,
+        )
         response.raise_for_status()
         try:
             payload = response.json()
@@ -167,28 +194,41 @@ def search_instrument_for_webhook(row, metadata):
                 ]
                 expiry_validation_status = "validated" if candidates else "mismatch"
             else:
-                # Keep backward compatibility with search APIs that omit expiry,
-                # but never claim that expiry was verified.
                 expiry_validation_status = "metadata_unavailable"
         selected = candidates[0] if candidates else None
         if selected is None:
-            return {"status": "not_found", "query": query, "underlying_symbol": underlying,
-                    "instrument_error_code": "instrument_not_found_or_identity_mismatch"}
+            return {
+                "status": "not_found",
+                "query": query,
+                "underlying_symbol": underlying,
+                "instrument_error_code": "instrument_not_found_or_identity_mismatch",
+            }
         result = {"status": "success", "query": query, "underlying_symbol": underlying}
         result.update(compact_selected_instrument(selected))
         if ticker_identity:
-            result.update({"calc_option_ticker": ticker_identity["ticker"],
-                           "ticker_expiry_code": ticker_identity["expiry_code"],
-                           "ticker_validation_status": expiry_validation_status})
+            result.update({
+                "calc_option_ticker": ticker_identity["ticker"],
+                "ticker_expiry_code": ticker_identity["expiry_code"],
+                "ticker_validation_status": expiry_validation_status,
+            })
         return result
     except requests.RequestException as exc:
         log_safe_error(logger, "Instrument search HTTP request", exc, __file__)
-        return {"status": "error", "query": locals().get("query"),
-                "underlying_symbol": locals().get("underlying"), "instrument_error_code": "http_request_failed"}
+        return {
+            "status": "error",
+            "query": query,
+            "underlying_symbol": underlying,
+            "instrument_error_code": "http_request_failed",
+        }
     except (ValueError, RuntimeError, TypeError) as exc:
         log_safe_error(logger, "Instrument search processing", exc, __file__)
-        return {"status": "error", "query": locals().get("query"),
-                "underlying_symbol": locals().get("underlying"), "instrument_error_code": "invalid_configuration_or_response_or_ticker"}
+        return {
+            "status": "error",
+            "query": query,
+            "underlying_symbol": underlying,
+            "instrument_error_code": "invalid_configuration_or_response_or_ticker",
+        }
+
 
 def _sdk_response_candles(response):
     """Read candle arrays from Upstox SDK model or dictionary responses."""
@@ -202,9 +242,11 @@ def _sdk_response_candles(response):
         candles = response.get("candles")
     return candles if isinstance(candles, list) else []
 
+
 def _upstox_history_api():
     configuration = upstox_client.Configuration()
     return upstox_client.HistoryV3Api(upstox_client.ApiClient(configuration))
+
 
 def _record_date_and_time(record):
     date_value = record.get("date")
@@ -217,7 +259,10 @@ def _record_date_and_time(record):
     if not date_value or not st_time:
         raise ValueError("Webhook date or st_time is missing")
     target = datetime.fromisoformat(date_value + "T" + st_time)
-    return target.replace(tzinfo=IST)
+    if target.tzinfo is None:
+        return target.replace(tzinfo=IST)
+    return target.astimezone(IST)
+
 
 def _find_exact_candle(candles, target_ist):
     for candle in candles:
@@ -239,6 +284,7 @@ def _find_exact_candle(candles, target_ist):
             continue
     return None
 
+
 def fetch_candle_data_for_record(record, historical=False):
     """Fetch the selected option 1-minute candle and calculate S1."""
     instrument_key = record.get("instrument_key")
@@ -247,8 +293,6 @@ def fetch_candle_data_for_record(record, historical=False):
     try:
         target_ist = _record_date_and_time(record)
         api = _upstox_history_api()
-        # Upstox requires the intraday endpoint for the current IST trading date.
-        # Historical V3 is used only for dates before today.
         if target_ist.date() == current_ist().date():
             response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
         elif historical:
@@ -264,10 +308,19 @@ def fetch_candle_data_for_record(record, historical=False):
         timestamp, open_price, high_price, low_price, close_price = match
         pivot = (high_price + low_price + close_price) / 3
         s1 = round((2 * pivot) - high_price, 2)
-        return {"candle_status": "success", "candle_timestamp": timestamp.isoformat(), "candle_data": f"O:{open_price:.2f} H:{high_price:.2f} L:{low_price:.2f} C:{close_price:.2f}", "calc_s1": s1}
+        return {
+            "candle_status": "success",
+            "candle_timestamp": timestamp.isoformat(),
+            "candle_data": f"O:{open_price:.2f} H:{high_price:.2f} L:{low_price:.2f} C:{close_price:.2f}",
+            "calc_s1": s1,
+        }
     except Exception as exc:
         log_safe_error(logger, "Upstox option candle fetch", exc, __file__)
-        return {"candle_status": "error", "candle_error_code": "historical_candle_fetch_failed" if historical else "intraday_candle_fetch_failed"}
+        return {
+            "candle_status": "error",
+            "candle_error_code": "historical_candle_fetch_failed" if historical else "intraday_candle_fetch_failed",
+        }
+
 
 def flatten_legacy_instrument_search(record):
     """Convert an earlier nested search object to root-level instrument fields."""
@@ -279,6 +332,7 @@ def flatten_legacy_instrument_search(record):
     if isinstance(selected, dict):
         flattened.update(compact_selected_instrument(selected))
     return flattened
+
 
 client = None
 
@@ -336,7 +390,6 @@ def _find_existing_order(collection, trading_date, tag):
     )
     if daily and daily.get("orders"):
         return daily["orders"][0]
-    # Compatibility with records created by the previous per-order schema.
     legacy = collection.find_one({"_id": tag})
     if legacy:
         return legacy
@@ -375,8 +428,6 @@ def place_sandbox_order(metadata, row, request_id):
         collection = order_placement_collection()
         now = current_ist()
 
-        # Reserve the unique tag before deciding whether to call the external API.
-        # Disabled decisions are persisted too, but never trigger an HTTP request.
         is_enabled = settings.SANDBOX_ORDERS_ENABLED is True
         initial_status = "pending" if is_enabled else "disabled"
         order_record = {
@@ -399,7 +450,7 @@ def place_sandbox_order(metadata, row, request_id):
             })
 
         try:
-            result = collection.update_one(
+            collection.update_one(
                 {"_id": trading_date, "orders.tag": {"$ne": tag}},
                 {
                     "$setOnInsert": {
@@ -414,6 +465,7 @@ def place_sandbox_order(metadata, row, request_id):
             )
         except Exception as reserve_exc:
             from pymongo.errors import DuplicateKeyError
+
             if not isinstance(reserve_exc, DuplicateKeyError):
                 raise
             existing = _find_existing_order(collection, trading_date, tag)
@@ -457,12 +509,15 @@ def place_sandbox_order(metadata, row, request_id):
                 "order_response": order_record["response"],
             }
 
-        if not settings.SANDBOX_API_TOKEN.strip():
+        if not (settings.SANDBOX_API_TOKEN or "").strip():
             error_code = "sandbox_api_token_not_configured"
-            logger.error("Sandbox order not submitted request_id=%s date=%s tag=%s reason=%s",
-                         request_id, trading_date, tag, error_code)
+            logger.error(
+                "Sandbox order not submitted request_id=%s date=%s tag=%s reason=%s",
+                request_id, trading_date, tag, error_code,
+            )
             _update_daily_order(collection, trading_date, tag, {
-                "status": "error", "error_code": error_code,
+                "status": "error",
+                "error_code": error_code,
                 "response": {"message": "Sandbox API token is not configured."},
                 "completed_at": current_ist().astimezone(timezone.utc),
             })
@@ -470,16 +525,19 @@ def place_sandbox_order(metadata, row, request_id):
 
         if settings.SANDBOX_ORDER_LOT <= 0:
             error_code = "invalid_sandbox_order_lot"
-            logger.error("Sandbox order not submitted request_id=%s date=%s tag=%s reason=%s",
-                         request_id, trading_date, tag, error_code)
+            logger.error(
+                "Sandbox order not submitted request_id=%s date=%s tag=%s reason=%s",
+                request_id, trading_date, tag, error_code,
+            )
             _update_daily_order(collection, trading_date, tag, {
-                "status": "error", "error_code": error_code,
+                "status": "error",
+                "error_code": error_code,
                 "response": {"message": "SANDBOX_ORDER_LOT must be greater than zero."},
                 "completed_at": current_ist().astimezone(timezone.utc),
             })
             return {"order_status": "error", "order_tag": tag, "order_error_code": error_code}
 
-        endpoint = settings.SANDBOX_ORDER_URL + "/api/external/v1/orders/place"
+        endpoint = settings.SANDBOX_ORDER_URL.rstrip("/") + "/api/external/v1/orders/place"
         order_payload = {
             "api_token": settings.SANDBOX_API_TOKEN,
             "instrument_token": row["instrument_key"],
@@ -532,11 +590,11 @@ def place_sandbox_order(metadata, row, request_id):
             return {"order_status": "error", "order_tag": tag, "order_error_code": error_code}
     except Exception as exc:
         log_safe_error(logger, "Sandbox order placement processing", exc, __file__)
-        # Order placement is best-effort and must not interrupt webhook processing.
         result = {"order_status": "error", "order_error_code": "sandbox_order_processing_failed"}
         if tag:
             result["order_tag"] = tag
         return result
+
 
 def record_api_failure(request, exception, stage, status_code=500, request_id=None):
     """Best-effort append of an API failure to one document per IST date."""
@@ -565,14 +623,18 @@ def record_api_failure(request, exception, stage, status_code=500, request_id=No
             },
             upsert=True,
         )
-        logger.error("API failure recorded request_id=%s date=%s stage=%s exception_type=%s status=%s",
-                     request_id, received_date, stage, type(exception).__name__, status_code)
+        logger.error(
+            "API failure recorded request_id=%s date=%s stage=%s exception_type=%s status=%s",
+            request_id, received_date, stage, type(exception).__name__, status_code,
+        )
         if hasattr(request, "state"):
             request.state.api_failure_recorded = True
     except Exception as storage_exc:
         log_safe_error(logger, "API failure record persistence", storage_exc, __file__)
-        logger.error("API failure could not be persisted request_id=%s stage=%s original_exception_type=%s",
-                     request_id, stage, type(exception).__name__)
+        logger.error(
+            "API failure could not be persisted request_id=%s stage=%s original_exception_type=%s",
+            request_id, stage, type(exception).__name__,
+        )
 
 
 def connect_database():
@@ -582,8 +644,6 @@ def connect_database():
         unique=True,
         name="unique_received_date",
     )
-    # Unique multikey index protects a tag from being stored in two daily docs.
-    # Sparse keeps pre-migration legacy per-order documents index-compatible.
     order_placement_collection().create_index(
         [("orders.tag", 1)], unique=True, sparse=True, name="unique_daily_sandbox_order_tag"
     )
@@ -620,7 +680,6 @@ def normalize_webhook_payload(payload):
     if not isinstance(payload, dict):
         raise ValueError("Webhook JSON must be an object")
 
-    # Current Pine contract: {"metadata": {...}, "row": {...}}.
     if "metadata" in payload or "row" in payload:
         metadata = payload.get("metadata")
         row = payload.get("row")
@@ -630,7 +689,6 @@ def normalize_webhook_payload(payload):
             raise ValueError("Webhook row must be a JSON object")
         return metadata, row, "metadata_row_v1"
 
-    # Backward compatibility: {"source": ..., "rows": [{...}]}.
     rows = payload.get("rows")
     if not isinstance(rows, list):
         raise ValueError("Webhook must contain metadata+row or a rows array")
@@ -639,10 +697,7 @@ def normalize_webhook_payload(payload):
     if not isinstance(rows[0], dict):
         raise ValueError("The single signal row must be a JSON object")
 
-    legacy_metadata = {
-        key: value for key, value in payload.items()
-        if key != "rows"
-    }
+    legacy_metadata = {key: value for key, value in payload.items() if key != "rows"}
     return legacy_metadata, rows[0], "legacy_rows_v1"
 
 
@@ -652,7 +707,15 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
     received_utc = received_ist.astimezone(timezone.utc)
     received_date = received_ist.date().isoformat()
 
-    request_entry = {
+    request_entry = {}
+    for k, v in metadata.items():
+        if k not in PROTECTED_REQUEST_KEYS:
+            request_entry[k] = v
+    for k, v in row.items():
+        if k not in PROTECTED_REQUEST_KEYS:
+            request_entry[k] = v
+
+    request_entry.update({
         "request_id": request_id,
         "received_at": received_utc,
         "received_at_ist": received_ist.isoformat(),
@@ -661,11 +724,7 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
         "content_type": request.headers.get("content-type"),
         "parse_status": "valid_json",
         "payload_format": payload_format,
-    }
-    # Metadata is merged first so row fields take precedence on key collisions.
-    # dict.update preserves explicit JSON null values and arbitrary date-suffixed keys.
-    request_entry.update(metadata)
-    request_entry.update(row)
+    })
 
     update = {
         "$setOnInsert": {"received_date": received_date, "created_at": received_utc},
@@ -676,21 +735,22 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
         },
         "$inc": {"request_count": 1, "valid_json_count": 1, "total_rows_received": 1},
     }
-    # Keep instrument resolution independently of raw payload storage so every
-    # webhook has a persisted search outcome, even when raw storage is disabled.
     search_snapshot = {
         key: row[key] for key in (
-            "status", "query", "underlying_symbol", "instrument_key", "trading_symbol", "calc_option_ticker", "ticker_expiry_code", "ticker_validation_status",
+            "status", "query", "underlying_symbol", "instrument_key", "trading_symbol",
+            "calc_option_ticker", "ticker_expiry_code", "ticker_validation_status",
             "name", "exchange", "expiry", "instrument_type", "strike_price", "lot_size",
             "underlying_key", "candle_status", "candle_timestamp", "candle_data", "calc_s1",
             "instrument_error_code", "candle_error_code",
         ) if key in row
     }
     search_snapshot.update({
-        "request_id": request_id, "received_at": received_utc,
+        "request_id": request_id,
+        "received_at": received_utc,
         "received_at_ist": received_ist.isoformat(),
         "symbol": metadata.get("symbol", row.get("symbol")),
-        "calc_strike": row.get("calc_strike"), "st_time": row.get("st_time"),
+        "calc_strike": row.get("calc_strike"),
+        "st_time": row.get("st_time"),
         "date": metadata.get("date", row.get("date")),
     })
     update["$push"] = {"instrument_searches": search_snapshot}
@@ -717,6 +777,35 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
         "raw_payload_saved": settings.SAVE_RAW_WEBHOOK_DATA,
         "payload_format": payload_format,
     }
+
+
+def _parse_sort_timestamp(value):
+    """Normalize datetime, ISO string, or missing values for safe sorting."""
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip())
+            return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+        except ValueError:
+            pass
+    return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _format_calc_s1(value):
+    """Safely format calc_s1 for display; returns None if missing/non-numeric."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    try:
+        num = float(value)
+        if num != num or num in (float("inf"), float("-inf")):
+            return None
+        return f"{num:.2f}"
+    except (TypeError, ValueError):
+        return None
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -748,12 +837,17 @@ async def safe_exception_middleware(request: Request, call_next):
     try:
         response = await call_next(request)
         if response.status_code >= 400 and not getattr(request.state, "api_failure_recorded", False):
-            record_api_failure(request, RuntimeError("API returned error response"),
-                               "error_http_response", response.status_code)
+            record_api_failure(
+                request,
+                RuntimeError("API returned error response"),
+                "error_http_response",
+                response.status_code,
+            )
         return response
     except Exception as exc:
         record_api_failure(request, exc, "unhandled_request_exception", 500)
         log_safe_error(logger, "Unhandled request error", exc, __file__)
+        logger.error("Unhandled exception traceback:\n%s", traceback.format_exc())
         return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
@@ -764,21 +858,14 @@ templates = Jinja2Templates(directory=str(settings.TEMPLATES))
 @app.post("/webhook/tradingview")
 async def receive_tradingview_webhook(request: Request):
     request_id = str(uuid4())
-    logger.info(
-        "TradingView webhook received request_id=%s path=%s",
-        request_id,
-        request.url.path,
-    )
+    logger.info("TradingView webhook received request_id=%s path=%s", request_id, request.url.path)
 
     try:
         request_bytes = await request.body()
     except Exception as exc:
         record_api_failure(request, exc, "read_request_body", 400, request_id)
         log_safe_error(logger, "TradingView request body read", exc, __file__)
-        raise HTTPException(
-            status_code=400,
-            detail="Unable to read request body",
-        ) from None
+        raise HTTPException(status_code=400, detail="Unable to read request body") from None
 
     try:
         payload = json.loads(request_bytes)
@@ -798,10 +885,7 @@ async def receive_tradingview_webhook(request: Request):
             raise HTTPException(status_code=503, detail="Webhook storage unavailable") from None
 
         logger.warning("Invalid JSON webhook rejected request_id=%s", request_id)
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid JSON; parse failure was recorded",
-        ) from None
+        raise HTTPException(status_code=400, detail="Invalid JSON; parse failure was recorded") from None
 
     metadata = None
     row = None
@@ -839,22 +923,23 @@ async def receive_tradingview_webhook(request: Request):
         logger.warning("Webhook rejected request_id=%s stage=%s", request_id, validation_stage)
         raise HTTPException(status_code=422, detail=str(validation_error))
 
-    # Search is deliberately best-effort: a lookup failure must never discard
-    # an otherwise valid TradingView webhook.
     instrument_result = search_instrument_for_webhook(row, metadata)
     row.update(instrument_result)
-    logger.info("Webhook instrument resolution request_id=%s status=%s calc_strike=%s calc_option_ticker=%s instrument_key_present=%s",
-                request_id, row.get("status"), row.get("calc_strike"), row.get("calc_option_ticker"), bool(row.get("instrument_key")))
+    logger.info(
+        "Webhook instrument resolution request_id=%s status=%s calc_strike=%s calc_option_ticker=%s instrument_key_present=%s",
+        request_id, row.get("status"), row.get("calc_strike"), row.get("calc_option_ticker"), bool(row.get("instrument_key")),
+    )
     if row.get("status") == "success":
         candle_context = dict(metadata)
         candle_context.update(row)
         row.update(fetch_candle_data_for_record(candle_context, historical=False))
     else:
         row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
-    logger.info("Webhook option calculation request_id=%s candle_status=%s candle_timestamp=%s calc_s1=%s candle_error=%s",
-                request_id, row.get("candle_status"), row.get("candle_timestamp"), row.get("calc_s1"), row.get("candle_error_code"))
+    logger.info(
+        "Webhook option calculation request_id=%s candle_status=%s candle_timestamp=%s calc_s1=%s candle_error=%s",
+        request_id, row.get("candle_status"), row.get("candle_timestamp"), row.get("calc_s1"), row.get("candle_error_code"),
+    )
 
-    # Submit only valid rows after instrument identity has been resolved.
     row.update(place_sandbox_order(metadata, row, request_id))
 
     try:
@@ -908,8 +993,6 @@ def dashboard(
     collection = daily_webhook_collection()
     today = current_ist().date().isoformat()
 
-    # Default to today's daily document when it exists. If it does not,
-    # fall back to the latest date that actually contains saved webhook rows.
     if date:
         selected_date = date
     elif collection.find_one({"_id": today}, {"_id": 1}) is not None:
@@ -920,27 +1003,22 @@ def dashboard(
             sort=[("received_date", DESCENDING)],
             projection={"_id": 1},
         )
-        selected_date = (
-            latest_nonempty.get("_id")
-            if latest_nonempty
-            else today
-        )
+        selected_date = latest_nonempty.get("_id") if latest_nonempty else today
 
     try:
         datetime.strptime(selected_date, "%Y-%m-%d")
-    except ValueError:
+    except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="Invalid date format") from None
 
     daily_document = collection.find_one({"_id": selected_date}) or {}
-    webhook_requests = daily_document.get("raw_requests", [])
+    raw_requests = daily_document.get("raw_requests")
+    webhook_requests = [item for item in raw_requests if isinstance(item, dict)] if isinstance(raw_requests, list) else []
     webhook_requests = sorted(
         webhook_requests,
-        key=lambda item: item.get("received_at") or datetime.min.replace(tzinfo=timezone.utc),
+        key=lambda item: _parse_sort_timestamp(item.get("received_at")),
         reverse=True,
     )
 
-    # Jinja's tojson filter cannot serialize BSON/Python datetime values.
-    # Prepare a JSON-safe display string while leaving the MongoDB record untouched.
     dashboard_requests = []
     for stored_item in webhook_requests:
         display_item = dict(stored_item)
@@ -953,16 +1031,16 @@ def dashboard(
             )
         except (TypeError, ValueError) as exc:
             log_safe_error(logger, "Dashboard record JSON formatting", exc, __file__)
-            display_item["dashboard_json"] = (
-                "{\\n  \"error\": \"Unable to format stored record for display\"\\n}"
-            )
+            display_item["dashboard_json"] = '{\n  "error": "Unable to format stored record for display"\n}'
+        display_item["calc_s1_display"] = _format_calc_s1(stored_item.get("calc_s1"))
         dashboard_requests.append(display_item)
+
     p1_column = next(
         (
             key
             for item in webhook_requests
             for key in item
-            if key.startswith("p1_1_25_") and key.endswith("_adv")
+            if isinstance(key, str) and key.startswith("p1_1_25_") and key.endswith("_adv")
         ),
         None,
     )
@@ -976,26 +1054,24 @@ def dashboard(
         settings.SAVE_RAW_WEBHOOK_DATA,
     )
 
-    # Resolve dynamic P1 values in Python rather than relying on dynamic Jinja
-    # attribute lookup. Missing values are represented explicitly for the template.
     for item in dashboard_requests:
-        item["p1_display_value"] = item.get(p1_column) if p1_column else None
+        val = item.get(p1_column) if p1_column else None
+        item["p1_display_value"] = None if val == "" else val
 
-    # Join daily order records and prepare JSON-safe response text before rendering.
-    # This prevents BSON values or missing response fields from breaking Jinja's tojson.
     try:
         daily_orders_doc = order_placement_collection().find_one(
             {"_id": selected_date},
             {"orders": 1},
         ) or {}
+        orders_list = daily_orders_doc.get("orders")
         orders_by_tag = {
             order.get("tag"): order
-            for order in daily_orders_doc.get("orders", [])
+            for order in (orders_list if isinstance(orders_list, list) else [])
             if isinstance(order, dict) and order.get("tag")
         }
         for item in dashboard_requests:
             order = orders_by_tag.get(item.get("order_tag"))
-            if order:
+            if isinstance(order, dict):
                 item["order_status"] = order.get("status", item.get("order_status"))
                 item["order_http_status"] = order.get("http_status", item.get("order_http_status"))
                 item["order_response"] = order.get("response", item.get("order_response"))
@@ -1003,17 +1079,17 @@ def dashboard(
                 item["order_error_code"] = order.get("error_code", item.get("order_error_code"))
     except Exception as exc:
         log_safe_error(logger, "Dashboard daily order lookup", exc, __file__)
-        # Dashboard rendering must remain available if the order collection is unavailable.
 
     for item in dashboard_requests:
-        try:
-            item["order_response_json"] = (
-                json.dumps(item.get("order_response"), ensure_ascii=False, indent=2, default=str)
-                if item.get("order_response") is not None else None
-            )
-        except (TypeError, ValueError) as exc:
-            log_safe_error(logger, "Dashboard order response JSON formatting", exc, __file__)
-            item["order_response_json"] = '{"error":"Unable to format order response"}'
+        resp = item.get("order_response")
+        if resp is None or resp == "":
+            item["order_response_json"] = None
+        else:
+            try:
+                item["order_response_json"] = json.dumps(resp, ensure_ascii=False, indent=2, default=str)
+            except (TypeError, ValueError) as exc:
+                log_safe_error(logger, "Dashboard order response JSON formatting", exc, __file__)
+                item["order_response_json"] = '{"error":"Unable to format order response"}'
 
     logger.info(
         "Daily webhook dashboard viewed date=%s request_count=%s raw_saved=%s",

@@ -18,7 +18,7 @@ def env_bool(name: str, default: bool = False) -> bool:
 class Settings:
     APP_NAME = "Agent C1"
     APP_HOST = os.getenv("APP_HOST", "0.0.0.0")
-    APP_PORT = int(os.getenv("APP_PORT", "8000"))
+    APP_PORT = int(os.getenv("APP_PORT", 8000))
     MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017/")
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "agent_c1")
     MONGO_WEBHOOK_COLLECTION = os.getenv("MONGO_WEBHOOK_COLLECTION", "tradingview_webhook_daily")

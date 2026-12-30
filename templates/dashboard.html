@@ -2,13 +2,9 @@
 {% block title %}TradingView Payloads · Agent C1{% endblock %}
 
 {% block content %}
-<!-- Bootstrap Icons (safe to keep even if base.html already loads it) -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
 
 <style>
-  /* ============================================================
-     SCOPED DASHBOARD THEME
-     ============================================================ */
   .tv-dashboard {
     --ink:        #0f172a;
     --ink-soft:   #334155;
@@ -28,7 +24,6 @@
     --rose-soft:  #fff1f2;
   }
 
-  /* ---------- Header ---------- */
   .tv-dashboard .page-head {
     display: flex;
     flex-wrap: wrap;
@@ -67,7 +62,6 @@
     max-width: 62ch;
   }
 
-  /* ---------- Date control ---------- */
   .tv-dashboard .date-control {
     background: var(--surface);
     border: 1px solid var(--line);
@@ -101,7 +95,6 @@
     box-shadow: 0 0 0 .2rem rgba(37, 99, 235, .15);
   }
 
-  /* ---------- KPI cards ---------- */
   .tv-dashboard .kpi-card {
     position: relative;
     display: flex;
@@ -175,7 +168,6 @@
   .tv-dashboard .kpi-amber { --accent: var(--amber); --accent-soft: var(--amber-soft); }
   .tv-dashboard .kpi-rose  { --accent: var(--rose);  --accent-soft: var(--rose-soft); }
 
-  /* ---------- Panel ---------- */
   .tv-dashboard .panel {
     background: var(--surface);
     border: 1px solid var(--line);
@@ -217,7 +209,6 @@
   }
   .tv-dashboard .pill i { color: var(--brand); font-size: .8rem; }
 
-  /* ---------- Toolbar (sort / filter) ---------- */
   .tv-dashboard .tv-toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -277,7 +268,6 @@
   }
   .tv-dashboard .toolbar-count strong { color: var(--ink-soft); }
 
-  /* ---------- Alerts ---------- */
   .tv-dashboard .alert {
     border-radius: 12px;
     border: 1px solid #fde68a;
@@ -291,7 +281,6 @@
   }
   .tv-dashboard .alert i { font-size: 1rem; line-height: 1.35; margin-top: .05rem; }
 
-  /* ---------- Table ---------- */
   .tv-dashboard .table-wrap {
     border: 1px solid var(--line);
     border-radius: 12px;
@@ -355,7 +344,6 @@
     font-size: .82rem;
   }
 
-  /* ---------- Filter-empty row ---------- */
   .tv-dashboard .filter-empty-cell {
     text-align: center;
     padding: 2rem 1rem !important;
@@ -370,7 +358,6 @@
     margin-bottom: .4rem;
   }
 
-  /* ---------- Badges ---------- */
   .tv-dashboard .badge-soft {
     display: inline-flex;
     align-items: center;
@@ -400,7 +387,6 @@
     font-weight: 600;
   }
 
-  /* ---------- JSON payload ---------- */
   .tv-dashboard .payload-details summary {
     list-style: none;
     cursor: pointer;
@@ -476,7 +462,6 @@
   }
   .tv-dashboard .copy-btn:hover { background: #475569; }
 
-  /* ---------- Empty state ---------- */
   .tv-dashboard .empty-state {
     text-align: center;
     padding: 3.25rem 1rem;
@@ -502,7 +487,6 @@
   }
   .tv-dashboard .empty-state .empty-sub { font-size: .82rem; }
 
-  /* hidden rows / elements must really hide (overrides any row display) */
   .tv-dashboard [hidden] { display: none !important; }
 
   @media (max-width: 575.98px) {
@@ -516,8 +500,6 @@
 </style>
 
 <div class="tv-dashboard">
-
-  <!-- ============================ HEADER ============================ -->
   <div class="page-head">
     <div>
       <div class="eyebrow"><i class="bi bi-broadcast-pin"></i> TradingView Ingestion</div>
@@ -538,7 +520,7 @@
           class="form-control"
           type="date"
           name="date"
-          value="{{ selected_date }}"
+          value="{{ selected_date or '' }}"
           required
           onchange="this.form.submit()"
         >
@@ -549,15 +531,14 @@
     </form>
   </div>
 
-  <!-- ============================ KPI CARDS ============================ -->
   <div class="row g-3 mb-4">
     <div class="col-6 col-lg-3">
       <div class="kpi-card kpi-blue">
         <div class="kpi-icon"><i class="bi bi-cloud-arrow-down"></i></div>
         <div>
           <div class="kpi-label">Webhook requests</div>
-          <div class="kpi-value">{{ webhook_count }}</div>
-          <div class="kpi-sub">Requests received on {{ selected_date }}</div>
+          <div class="kpi-value">{{ webhook_count | default(0) }}</div>
+          <div class="kpi-sub">Requests received on {{ selected_date or '—' }}</div>
         </div>
       </div>
     </div>
@@ -567,7 +548,7 @@
         <div class="kpi-icon"><i class="bi bi-rows"></i></div>
         <div>
           <div class="kpi-label">Signal rows</div>
-          <div class="kpi-value">{{ total_rows }}</div>
+          <div class="kpi-value">{{ total_rows | default(0) }}</div>
           <div class="kpi-sub">Total rows across valid requests</div>
         </div>
       </div>
@@ -578,7 +559,7 @@
         <div class="kpi-icon"><i class="bi bi-check2-circle"></i></div>
         <div>
           <div class="kpi-label">Valid JSON</div>
-          <div class="kpi-value">{{ valid_json_count }}</div>
+          <div class="kpi-value">{{ valid_json_count | default(0) }}</div>
           <div class="kpi-sub">Requests parsed successfully</div>
         </div>
       </div>
@@ -589,23 +570,22 @@
         <div class="kpi-icon"><i class="bi bi-exclamation-triangle"></i></div>
         <div>
           <div class="kpi-label">Invalid JSON</div>
-          <div class="kpi-value">{{ invalid_json_count }}</div>
+          <div class="kpi-value">{{ invalid_json_count | default(0) }}</div>
           <div class="kpi-sub">Requests that failed parsing</div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- ============================ SIGNAL TABLE ============================ -->
   <section class="panel">
     <div class="panel-head">
       <div>
         <div class="eyebrow"><i class="bi bi-table"></i> Daily signal table</div>
-        <h5 class="panel-title">Signal rows · {{ selected_date }}</h5>
+        <h5 class="panel-title">Signal rows · {{ selected_date or '—' }}</h5>
       </div>
       <span class="pill">
         <i class="bi bi-calendar-check"></i>
-        {{ selected_date }} · {{ webhook_count }} request{{ '' if webhook_count == 1 else 's' }}
+        {{ selected_date or '—' }} · {{ webhook_count | default(0) }} request{{ '' if (webhook_count | default(0)) == 1 else 's' }}
       </span>
     </div>
 
@@ -621,7 +601,6 @@
     {% endif %}
 
     {% if webhooks %}
-    <!-- ---------- Toolbar: sort + logic filter (applies client-side) ---------- -->
     <div class="tv-toolbar" role="group" aria-label="Table sort and filter controls">
       <div class="toolbar-group">
         <label class="toolbar-label" for="tvSortSelect">
@@ -652,11 +631,11 @@
     </div>
 
     <div class="table-wrap">
-      <table class="table signal-table align-middle mb-0" data-date="{{ selected_date }}">
+      <table class="table signal-table align-middle mb-0" data-date="{{ selected_date or '' }}">
         <thead>
           <tr>
             <th scope="col">#</th>
-            <th scope="col">{{ p1_column_label }}</th>
+            <th scope="col">{{ p1_column_label or 'P1 (1-25) [ADV]' }}</th>
             <th scope="col">Calc Strike</th>
             <th scope="col">Option Ticker</th>
             <th scope="col">Upstox Trading Symbol</th>
@@ -681,56 +660,68 @@
         </thead>
         <tbody>
           {% for item in webhooks %}
+          {% set candle_status = item.get('candle_status') %}
+          {% set order_status = item.get('order_status') %}
+          {% set ticker_status = item.get('ticker_validation_status') %}
           <tr
             data-idx="{{ loop.index }}"
-            data-ts="{{ item.candle_timestamp or '' }}"
-            data-st="{{ item.st_time or '' }}"
-            data-strike="{{ item.calc_strike or '' }}"
-            data-valid="{% if item.is_valid is sameas true or item.valid == 'valid' %}valid{% elif item.is_valid is sameas false or item.valid %}invalid{% else %}unknown{% endif %}"
+            data-ts="{{ item.get('candle_timestamp') or '' }}"
+            data-st="{{ item.get('st_time') or '' }}"
+            data-strike="{{ item.get('calc_strike') or '' }}"
+            data-valid="{% if item.get('is_valid') is sameas true or item.get('valid') == 'valid' %}valid{% elif item.get('is_valid') is sameas false or item.get('valid') %}invalid{% else %}unknown{% endif %}"
           >
             <th scope="row" data-row-num>{{ loop.index }}</th>
 
             <td>
-              {% if item.p1_display_value is not none %}
-                {{ item.p1_display_value }}
+              {% if item.get('p1_display_value') is not none and item.get('p1_display_value') != '' %}
+                {{ item.get('p1_display_value') }}
               {% else %}
                 <span class="cell-muted">—</span>
               {% endif %}
             </td>
 
-            <td class="cell-strong cell-mono">{{ item.calc_strike or '—' }}</td>
+            <td class="cell-strong cell-mono">{{ item.get('calc_strike') or '—' }}</td>
 
             <td class="cell-mono">
-              {{ item.calc_option_ticker or '—' }}
-              {% if item.ticker_validation_status == 'validated' %}<span class="badge-soft badge-valid ms-1">ticker + expiry checked</span>
-              {% elif item.ticker_validation_status == 'metadata_unavailable' %}<span class="badge-soft badge-neutral ms-1">expiry not supplied</span>
-              {% elif item.ticker_validation_status == 'mismatch' %}<span class="badge-soft badge-invalid ms-1">expiry mismatch</span>{% endif %}
+              {{ item.get('calc_option_ticker') or '—' }}
+              {% if ticker_status == 'validated' %}<span class="badge-soft badge-valid ms-1">ticker + expiry checked</span>
+              {% elif ticker_status == 'metadata_unavailable' %}<span class="badge-soft badge-neutral ms-1">expiry not supplied</span>
+              {% elif ticker_status == 'mismatch' %}<span class="badge-soft badge-invalid ms-1">expiry mismatch</span>{% endif %}
             </td>
 
-            <td class="cell-mono">{{ item.trading_symbol or '—' }}</td>
-            <td class="cell-mono">{{ item.instrument_key or '—' }}</td>
+            <td class="cell-mono">{{ item.get('trading_symbol') or '—' }}</td>
+            <td class="cell-mono">{{ item.get('instrument_key') or '—' }}</td>
+
             <td>
-              {% if item.candle_status == 'success' %}<span class="badge-soft badge-valid">success</span>
-              {% elif item.candle_status %}<span class="badge-soft badge-invalid">{{ item.candle_status }}</span>{% if item.candle_error_code %}<div class="cell-muted small">{{ item.candle_error_code }}</div>{% endif %}
-              {% else %}<span class="cell-muted">—</span>{% endif %}
+              {% if candle_status == 'success' %}
+                <span class="badge-soft badge-valid">success</span>
+              {% elif candle_status %}
+                <span class="badge-soft badge-invalid">{{ candle_status }}</span>
+                {% if item.get('candle_error_code') %}
+                  <div class="cell-muted small">{{ item.get('candle_error_code') }}</div>
+                {% endif %}
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
             </td>
-            <td class="cell-mono">{{ item.candle_data or '—' }}</td>
-            <td class="cell-mono">{{ item.candle_timestamp or '—' }}</td>
-            <td class="cell-mono cell-strong">{% if item.calc_s1 is not none %}{{ '%.2f'|format(item.calc_s1|float) }}{% else %}—{% endif %}</td>
+
+            <td class="cell-mono">{{ item.get('candle_data') or '—' }}</td>
+            <td class="cell-mono">{{ item.get('candle_timestamp') or '—' }}</td>
+            <td class="cell-mono cell-strong">{{ item.get('calc_s1_display') or '—' }}</td>
 
             <td class="cell-mono">
-              {% if item.calc_price_s1 is not none %}
-                {{ item.calc_price_s1 }}
+              {% if item.get('calc_price_s1') is not none and item.get('calc_price_s1') != '' %}
+                {{ item.get('calc_price_s1') }}
               {% else %}
                 <span class="cell-muted">—</span>
               {% endif %}
             </td>
 
             <td>
-              {% if item.pair %}
-                <span class="fw-semibold">{{ item.pair }}</span>
-                {% if item.pair_tag is not none %}
-                  <span class="badge-soft badge-neutral ms-1">{{ item.pair_tag }}</span>
+              {% if item.get('pair') %}
+                <span class="fw-semibold">{{ item.get('pair') }}</span>
+                {% if item.get('pair_tag') is not none and item.get('pair_tag') != '' %}
+                  <span class="badge-soft badge-neutral ms-1">{{ item.get('pair_tag') }}</span>
                 {% endif %}
               {% else %}
                 <span class="cell-muted">—</span>
@@ -738,35 +729,35 @@
             </td>
 
             <td class="cell-mono">
-              {% if item.spot is not none %}
-                {{ item.spot }}
+              {% if item.get('spot') is not none and item.get('spot') != '' %}
+                {{ item.get('spot') }}
               {% else %}
                 <span class="cell-muted">—</span>
               {% endif %}
             </td>
 
-            <td class="cell-muted">{{ item.st_time or '—' }}</td>
+            <td class="cell-muted">{{ item.get('st_time') or '—' }}</td>
 
             <td>
-              {% if item.xm_signal %}
-                <span class="fw-semibold">{{ item.xm_signal }}</span>
-              {% elif item.signal %}
-                {{ item.signal }}
+              {% if item.get('xm_signal') %}
+                <span class="fw-semibold">{{ item.get('xm_signal') }}</span>
+              {% elif item.get('signal') %}
+                {{ item.get('signal') }}
               {% else %}
                 <span class="cell-muted">—</span>
               {% endif %}
             </td>
 
-            <td>{{ item.xm_opp_leg or '—' }}</td>
+            <td>{{ item.get('xm_opp_leg') or '—' }}</td>
 
             <td>
-              {% if item.is_valid is sameas true or item.valid == 'valid' %}
+              {% if item.get('is_valid') is sameas true or item.get('valid') == 'valid' %}
                 <span class="badge-soft badge-valid">
                   <i class="bi bi-check-circle-fill"></i> valid
                 </span>
-              {% elif item.is_valid is sameas false or item.valid %}
+              {% elif item.get('is_valid') is sameas false or item.get('valid') %}
                 <span class="badge-soft badge-invalid">
-                  <i class="bi bi-x-circle-fill"></i> {{ item.valid or 'not valid' }}
+                  <i class="bi bi-x-circle-fill"></i> {{ item.get('valid') or 'not valid' }}
                 </span>
               {% else %}
                 <span class="cell-muted">—</span>
@@ -774,27 +765,33 @@
             </td>
 
             <td>
-              {% if item.order_status == 'success' %}<span class="badge-soft badge-valid">success</span>
-              {% elif item.order_status == 'disabled' %}<span class="badge-soft badge-neutral">disabled</span>
-              {% elif item.order_status == 'skipped' %}<span class="badge-soft badge-neutral">skipped</span>
-              {% elif item.order_status == 'duplicate_suppressed' %}<span class="badge-soft badge-neutral">duplicate</span>
-              {% elif item.order_status == 'error' %}<span class="badge-soft badge-invalid">error</span>
+              {% if order_status == 'success' %}<span class="badge-soft badge-valid">success</span>
+              {% elif order_status == 'disabled' %}<span class="badge-soft badge-neutral">disabled</span>
+              {% elif order_status == 'skipped' %}<span class="badge-soft badge-neutral">skipped</span>
+              {% elif order_status == 'duplicate_suppressed' %}<span class="badge-soft badge-neutral">duplicate</span>
+              {% elif order_status == 'error' %}<span class="badge-soft badge-invalid">error</span>
               {% else %}<span class="cell-muted">—</span>{% endif %}
-              {% if item.order_error_code %}<div class="cell-muted small">{{ item.order_error_code }}</div>{% endif %}
+              {% if item.get('order_error_code') %}
+                <div class="cell-muted small">{{ item.get('order_error_code') }}</div>
+              {% endif %}
             </td>
-            <td class="cell-mono">{{ item.order_tag or '—' }}</td>
-            <td class="cell-mono">{{ item.order_http_status or '—' }}</td>
+
+            <td class="cell-mono">{{ item.get('order_tag') or '—' }}</td>
+            <td class="cell-mono">{{ item.get('order_http_status') if item.get('order_http_status') is not none else '—' }}</td>
+
             <td>
-              {% if item.order_response_json %}
+              {% if item.get('order_response_json') %}
                 <details class="payload-details">
                   <summary><i class="bi bi-chevron-right chev"></i><i class="bi bi-braces"></i> View response</summary>
-                  <div class="payload-wrap"><pre class="payload">{{ item.order_response_json }}</pre></div>
+                  <div class="payload-wrap"><pre class="payload">{{ item.get('order_response_json') }}</pre></div>
                 </details>
-              {% else %}<span class="cell-muted">—</span>{% endif %}
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
             </td>
 
             <td>
-              {% if item.parse_status == 'valid_json' %}
+              {% if item.get('parse_status') == 'valid_json' and item.get('dashboard_json') %}
               <details class="payload-details">
                 <summary>
                   <i class="bi bi-chevron-right chev"></i>
@@ -804,7 +801,7 @@
                   <button class="copy-btn" type="button" data-copy>
                     <i class="bi bi-clipboard"></i> Copy
                   </button>
-                  <pre class="payload">{{ item.dashboard_json }}</pre>
+                  <pre class="payload">{{ item.get('dashboard_json') }}</pre>
                 </div>
               </details>
               {% else %}
@@ -816,7 +813,6 @@
           </tr>
           {% endfor %}
 
-          <!-- Shown only when the active filter hides every row -->
           <tr id="tvFilterEmptyRow" hidden>
             <td class="filter-empty-cell" colspan="22">
               <i class="bi bi-funnel"></i>
@@ -831,27 +827,20 @@
     <div class="empty-state">
       <i class="bi bi-database-slash"></i>
       <div class="empty-title">No stored signal payloads</div>
-      <div class="empty-sub">Payload storage is disabled for {{ selected_date }}.</div>
+      <div class="empty-sub">Payload storage is disabled for {{ selected_date or '—' }}.</div>
     </div>
 
     {% else %}
     <div class="empty-state">
       <i class="bi bi-inbox"></i>
       <div class="empty-title">No TradingView webhook rows found</div>
-      <div class="empty-sub">Nothing was received on {{ selected_date }}. Try another date.</div>
+      <div class="empty-sub">Nothing was received on {{ selected_date or '—' }}. Try another date.</div>
     </div>
     {% endif %}
   </section>
 </div>
 
 <script>
-  /* ================================================================
-     1) TABLE SORT + FILTER
-        - Default sort: oldest -> newest (by candle timestamp,
-          falling back to ST time on the selected date).
-        - Rows are sorted/filtered purely on the client, so no extra
-          request is made when the user changes the controls.
-     ================================================================ */
   (function () {
     var root = document.querySelector('.tv-dashboard');
     if (!root) return;
@@ -871,30 +860,26 @@
     var emptyRow     = document.getElementById('tvFilterEmptyRow');
     var selectedDate = table.getAttribute('data-date') || '';
 
-    /* --- Timestamp of a row, in ms. null when unknown. --- */
     function rowTimestamp(row) {
-      var raw = row.getAttribute('data-ts') || '';
+      var raw = (row.getAttribute('data-ts') || '').trim();
       if (!raw) {
-        var st = row.getAttribute('data-st') || '';
-        if (st) raw = selectedDate + 'T' + st;
+        var st = (row.getAttribute('data-st') || '').trim();
+        if (st && selectedDate) raw = selectedDate + 'T' + st;
       }
       if (!raw) return null;
 
-      // Force IST when the string carries no timezone (ST time fallback).
       if (!/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) raw += '+05:30';
 
       var t = Date.parse(raw);
       return isNaN(t) ? null : t;
     }
 
-    /* --- First numeric token of a string, e.g. "25250_PE" -> 25250 --- */
     function toNumber(value) {
       if (value === null || value === undefined) return null;
       var m = String(value).match(/-?\d+(?:\.\d+)?/);
       return m ? parseFloat(m[0]) : null;
     }
 
-    /* --- Generic comparator: nulls always last, stable tie-break --- */
     function compareValues(a, b, dir) {
       if (a === null && b === null) return 0;
       if (a === null) return 1;
@@ -919,14 +904,13 @@
         var cmp = compareValues(va, vb, dir);
         if (cmp !== 0) return cmp;
 
-        // Equal keys -> keep the original ingestion order (reversed for desc).
         var ia = parseInt(a.getAttribute('data-idx'), 10) || 0;
         var ib = parseInt(b.getAttribute('data-idx'), 10) || 0;
         return (ia - ib) * dir;
       });
 
       sorted.forEach(function (row) { tbody.appendChild(row); });
-      if (emptyRow) tbody.appendChild(emptyRow); // keep the empty row last
+      if (emptyRow) tbody.appendChild(emptyRow);
 
       rows = sorted;
     }
@@ -968,13 +952,9 @@
     if (sortSelect)  sortSelect.addEventListener('change', refresh);
     if (validFilter) validFilter.addEventListener('change', applyFilter);
 
-    // Apply the default "oldest -> newest" order on first paint.
     refresh();
   })();
 
-  /* ================================================================
-     2) COPY JSON PAYLOAD
-     ================================================================ */
   (function () {
     document.querySelectorAll('.tv-dashboard [data-copy]').forEach(function (btn) {
       btn.addEventListener('click', function () {
