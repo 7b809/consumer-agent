@@ -736,6 +736,15 @@
                 <div><strong>VAH:</strong> {{ vp.get('vah', '—') }}</div>
                 <div><strong>VAL:</strong> {{ vp.get('val', '—') }}</div>
                 <div class="cell-muted small">{{ vp.get('bars_used', 0) }} bars · {{ vp.get('total_volume', 0) }} vol</div>
+                <div class="cell-muted small">
+                  {% if vp.get('calculation_source') == 'historical_plus_intraday' %}
+                    Source: Historical + intraday
+                  {% elif vp.get('calculation_source') == 'historical_only' %}
+                    Source: Historical
+                  {% else %}
+                    Source: {{ vp.get('calculation_source') or '—' }}
+                  {% endif %}
+                </div>
                 <details class="payload-details">
                   <summary><i class="bi bi-chevron-right chev"></i> Profile details</summary>
                   <div class="payload-wrap"><pre class="payload">{{ vp | tojson(indent=2) }}</pre></div>
