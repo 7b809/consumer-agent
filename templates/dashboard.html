@@ -258,6 +258,49 @@
     outline: none;
   }
 
+  /* --- Validity radio group --- */
+  .tv-dashboard .tv-radio-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .2rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: .2rem;
+  }
+
+  .tv-dashboard .tv-radio {
+    display: inline-flex;
+    align-items: center;
+    gap: .38rem;
+    margin: 0;
+    padding: .3rem .65rem;
+    border-radius: 7px;
+    font-size: .78rem;
+    font-weight: 600;
+    color: var(--ink-soft);
+    background: transparent;
+    cursor: pointer;
+    user-select: none;
+    transition: background .15s ease, color .15s ease;
+  }
+
+  .tv-dashboard .tv-radio input[type="radio"] {
+    width: .95rem;
+    height: .95rem;
+    margin: 0;
+    accent-color: var(--brand);
+    cursor: pointer;
+  }
+
+  .tv-dashboard .tv-radio:hover { background: var(--canvas); }
+
+  .tv-dashboard .tv-radio.is-active {
+    background: var(--brand-soft);
+    color: #1d4ed8;
+  }
+
   .tv-dashboard .toolbar-count {
     margin-left: auto;
     align-self: center;
@@ -505,8 +548,8 @@
       <div class="eyebrow"><i class="bi bi-broadcast-pin"></i> TradingView Ingestion</div>
       <h1 class="page-title">Webhook signals</h1>
       <p class="page-sub">
-        Signal rows are displayed in the table below. Open the final column to inspect
-        each complete JSON payload for the selected date.
+        Signal rows are displayed in the table below. The ST Time column is shown first,
+        and by default only valid signals are listed — use the radio buttons to change it.
       </p>
     </div>
 
@@ -624,14 +667,23 @@
       </div>
 
       <div class="toolbar-group">
-        <label class="toolbar-label" for="tvValidFilter">
-          <i class="bi bi-funnel"></i> Validity filter
-        </label>
-        <select id="tvValidFilter" class="toolbar-select" aria-label="Filter rows by validity">
-          <option value="all" selected>All rows</option>
-          <option value="valid">Valid only</option>
-          <option value="invalid">Not valid only</option>
-        </select>
+        <span class="toolbar-label" id="tvValidFilterLabel">
+          <i class="bi bi-funnel"></i> Validity
+        </span>
+        <div class="tv-radio-group" role="radiogroup" aria-labelledby="tvValidFilterLabel">
+          <label class="tv-radio is-active">
+            <input type="radio" name="tvValidFilter" value="valid" checked>
+            <span>Valid only</span>
+          </label>
+          <label class="tv-radio">
+            <input type="radio" name="tvValidFilter" value="invalid">
+            <span>Not valid only</span>
+          </label>
+          <label class="tv-radio">
+            <input type="radio" name="tvValidFilter" value="all">
+            <span>All rows</span>
+          </label>
+        </div>
       </div>
 
       <span class="toolbar-count" id="tvRowCount">
@@ -644,6 +696,7 @@
         <thead>
           <tr>
             <th scope="col">#</th>
+            <th scope="col">ST Time</th>
             <th scope="col">{{ p1_column_label or 'P1 (1-25) [ADV]' }}</th>
             <th scope="col">Calc Strike</th>
             <th scope="col">Option Ticker</th>
@@ -657,7 +710,6 @@
             <th scope="col">Calc Price (S1)</th>
             <th scope="col">Pair</th>
             <th scope="col">Spot</th>
-            <th scope="col">ST Time</th>
             <th scope="col">XM Signal</th>
             <th scope="col">XM Opp Leg</th>
             <th scope="col">Valid</th>
@@ -681,6 +733,14 @@
             data-valid="{% if item.get('is_valid') is sameas true or item.get('valid') == 'valid' %}valid{% elif item.get('is_valid') is sameas false or item.get('valid') %}invalid{% else %}unknown{% endif %}"
           >
             <th scope="row" data-row-num>{{ loop.index }}</th>
+
+            <td class="cell-mono">
+              {% if item.get('st_time') %}
+                <span class="fw-semibold">{{ item.get('st_time') }}</span>
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
+            </td>
 
             <td>
               {% if item.get('p1_display_value') is not none and item.get('p1_display_value') != '' %}
@@ -781,8 +841,6 @@
                 <span class="cell-muted">—</span>
               {% endif %}
             </td>
-
-            <td class="cell-muted">{{ item.get('st_time') or '—' }}</td>
 
             <td>
               {% if item.get('xm_signal') %}
@@ -901,10 +959,27 @@
     if (!rows.length) return;
 
     var sortSelect   = document.getElementById('tvSortSelect');
-    var validFilter  = document.getElementById('tvValidFilter');
+    var validRadios  = Array.prototype.slice.call(
+      root.querySelectorAll('input[name="tvValidFilter"]')
+    );
     var countEl      = document.getElementById('tvRowCount');
     var emptyRow     = document.getElementById('tvFilterEmptyRow');
     var selectedDate = table.getAttribute('data-date') || '';
+
+    /* Default filter: valid only */
+    var DEFAULT_FILTER = 'valid';
+
+    function currentFilter() {
+      var checked = validRadios.filter(function (r) { return r.checked; })[0];
+      return checked ? checked.value : DEFAULT_FILTER;
+    }
+
+    function syncRadioStyles() {
+      validRadios.forEach(function (r) {
+        var label = r.closest('.tv-radio');
+        if (label) label.classList.toggle('is-active', r.checked);
+      });
+    }
 
     function rowTimestamp(row) {
       var raw = (row.getAttribute('data-ts') || '').trim();
@@ -962,7 +1037,7 @@
     }
 
     function applyFilter() {
-      var mode = validFilter ? validFilter.value : 'all';
+      var mode = currentFilter();
       var visible = 0;
 
       rows.forEach(function (row) {
@@ -995,9 +1070,24 @@
       applyFilter();
     }
 
-    if (sortSelect)  sortSelect.addEventListener('change', refresh);
-    if (validFilter) validFilter.addEventListener('change', applyFilter);
+    if (sortSelect) sortSelect.addEventListener('change', refresh);
 
+    validRadios.forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        syncRadioStyles();
+        applyFilter();
+      });
+    });
+
+    /* Make sure the default radio is checked if none is (safety) */
+    if (!validRadios.some(function (r) { return r.checked; })) {
+      var fallback = validRadios.filter(function (r) {
+        return r.value === DEFAULT_FILTER;
+      })[0];
+      if (fallback) fallback.checked = true;
+    }
+
+    syncRadioStyles();
     refresh();
   })();
 
