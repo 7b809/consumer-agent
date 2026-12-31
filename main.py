@@ -2,6 +2,8 @@ import asyncio
 import json
 import hashlib
 import traceback
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -18,6 +20,7 @@ import upstox_client
 
 from core.config import settings
 from core.logger import get_logger, log_safe_error
+from services.xmedge_signal_service import get_xmedge_signal_from_upstox
 
 logger = get_logger(__file__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -1013,7 +1016,7 @@ def save_webhook_request(request, metadata, row, payload_format, request_id):
             "name", "exchange", "expiry", "instrument_type", "strike_price", "lot_size",
             "underlying_key", "candle_status", "candle_timestamp", "requested_candle_timestamp",
             "selected_candle_timestamp", "candle_match_type", "candle_data", "calc_s1",
-            "instrument_error_code", "candle_error_code", "volume_profile",
+            "instrument_error_code", "candle_error_code", "volume_profile", "xmedge_signal",
         ) if key in row
     }
     search_snapshot.update({
@@ -1226,6 +1229,38 @@ def persist_webhook_intake(request, payload, metadata, row, payload_format, idem
         raise
 
 
+def _xmedge_target_datetime(row, metadata):
+    """Use live mode today and a strict ST-time cutoff for earlier dates."""
+    raw_date = metadata.get('date') or metadata.get('session_ymd') or row.get('date')
+    if raw_date is None: return None
+    date_text = str(raw_date).strip()
+    trading_date = datetime.strptime(date_text, '%Y%m%d').date() if len(date_text) == 8 and date_text.isdigit() else datetime.fromisoformat(date_text[:10]).date()
+    if trading_date >= current_ist().date(): return None
+    st_time = str(row.get('st_time') or '').strip()
+    if not st_time: raise ValueError('Historical webhook is missing st_time cutoff')
+    if len(st_time.split(':')) == 2: st_time += ':00'
+    return f'{trading_date.isoformat()} {st_time}'
+
+def calculate_xmedge_with_retries(row, metadata, request_id, max_attempts=3):
+    """Run the independent signal calculation with at most three attempts."""
+    instrument_key = row.get('instrument_key')
+    if not instrument_key: return {'status': 'skipped', 'reason': 'instrument_key_missing'}
+    target_datetime = _xmedge_target_datetime(row, metadata)
+    mode = 'live' if target_datetime is None else 'historical'
+    for attempt in range(1, max_attempts + 1):
+        started = time.monotonic()
+        try:
+            result = get_xmedge_signal_from_upstox(instrument_key=instrument_key, target_datetime=target_datetime, unit='minutes', interval='1', lookback_days=21, batch_days=7)
+            if not isinstance(result, dict): raise TypeError('XM Edge service returned a non-dictionary result')
+            result.setdefault('status', 'success' if result.get('signal_type') else 'no_signal')
+            logger.info('XM Edge completed request_id=%s mode=%s attempt=%s elapsed=%.2fs signal=%s', request_id, mode, attempt, time.monotonic()-started, result.get('signal_type') or 'NONE')
+            return result
+        except Exception as exc:
+            log_safe_error(logger, f'XM Edge attempt {attempt}/{max_attempts}', exc, __file__)
+            logger.warning('XM Edge retry request_id=%s mode=%s attempt=%s/%s', request_id, mode, attempt, max_attempts)
+            if attempt < max_attempts: time.sleep(min(2 ** (attempt - 1), 4))
+    return {'status': 'error', 'error_type': 'calculation_failed', 'attempts': max_attempts, 'instrument_key': instrument_key, 'mode': mode}
+
 def process_persisted_webhook(request_id):
     """Run all slow work after the HTTP acknowledgement has been returned."""
     jobs = webhook_jobs_collection()
@@ -1244,12 +1279,26 @@ def process_persisted_webhook(request_id):
     try:
         instrument_result = search_instrument_for_webhook(row, metadata)
         row.update(instrument_result)
-        if row.get("status") == "success":
+        if row.get('status') == 'success' and row.get('instrument_key'):
             candle_context = dict(metadata)
             candle_context.update(row)
-            row.update(fetch_candle_data_for_record(candle_context, historical=False))
+            # Candle/profile work and independent XM Edge calculation execute in parallel.
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix='webhook-post-search') as pool:
+                candle_future = pool.submit(fetch_candle_data_for_record, candle_context, False)
+                xmedge_future = pool.submit(calculate_xmedge_with_retries, row, metadata, request_id)
+                try:
+                    row.update(candle_future.result())
+                except Exception as exc:
+                    log_safe_error(logger, 'Webhook candle processing', exc, __file__)
+                    row.update({'candle_status': 'error', 'candle_error_code': type(exc).__name__})
+                try:
+                    row['xmedge_signal'] = xmedge_future.result()
+                except Exception as exc:
+                    log_safe_error(logger, 'XM Edge future', exc, __file__)
+                    row['xmedge_signal'] = {'status': 'error', 'error_type': type(exc).__name__}
         else:
-            row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
+            row.update({'candle_status': 'skipped', 'candle_error_code': 'instrument_search_not_successful'})
+            row['xmedge_signal'] = {'status': 'skipped', 'reason': 'instrument_search_not_successful'}
 
         row.update(place_sandbox_order(metadata, row, request_id))
         completed_at = current_ist().astimezone(timezone.utc)
@@ -1267,7 +1316,7 @@ def process_persisted_webhook(request_id):
             "name", "exchange", "expiry", "instrument_type", "strike_price", "lot_size",
             "underlying_key", "candle_status", "candle_timestamp", "requested_candle_timestamp",
             "selected_candle_timestamp", "candle_match_type", "candle_data", "calc_s1",
-            "instrument_error_code", "candle_error_code", "volume_profile",
+            "instrument_error_code", "candle_error_code", "volume_profile", "xmedge_signal",
             "order_status", "order_tag", "order_error_code", "order_http_status", "order_response",
         )
         search_updates = {key: row[key] for key in search_fields if key in row}
