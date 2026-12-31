@@ -1,3 +1,4 @@
+import asyncio
 import json
 import hashlib
 import traceback
@@ -1087,9 +1088,11 @@ async def lifespan(app):
         log_safe_error(logger, "Application startup database connection", exc, __file__)
         raise RuntimeError("Agent C1 startup failed: database unavailable") from None
 
-    logger.info("Agent C1 started")
+    recovery_task = asyncio.create_task(recover_queued_webhook_jobs())
+    logger.info("Agent C1 started; queued webhook recovery scheduled")
     yield
 
+    recovery_task.cancel()
     if client:
         client.close()
         logger.info("MongoDB connection closed")
@@ -1311,6 +1314,18 @@ def process_persisted_webhook(request_id):
                 "instrument_searches.$.processing_error": type(exc).__name__,
             }},
         )
+
+
+async def recover_queued_webhook_jobs():
+    """Resume payloads durably queued before a previous process stopped."""
+    try:
+        pending = webhook_jobs_collection().find(
+            {"status": "queued"}, {"request_id": 1}
+        ).sort("created_at", 1)
+        for job in pending:
+            await asyncio.to_thread(process_persisted_webhook, job["request_id"])
+    except Exception as exc:
+        log_safe_error(logger, "Queued webhook recovery", exc, __file__)
 
 
 @app.post("/webhook/tradingview")
