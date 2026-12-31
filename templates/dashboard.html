@@ -578,6 +578,15 @@
   </div>
 
   <section class="panel">
+    {% if not volume_profile_eligible %}
+    <div class="alert mb-3" role="status">
+      <i class="bi bi-info-circle"></i>
+      <div>
+        <strong>Volume profile is not applicable for this date.</strong>
+        <span class="d-block">Profile calculations are enabled only for documents dated {{ volume_profile_cutoff_date }} onwards. Earlier records are left unchanged and shown as —.</span>
+      </div>
+    </div>
+    {% endif %}
     <div class="panel-head">
       <div>
         <div class="eyebrow"><i class="bi bi-table"></i> Daily signal table</div>
@@ -720,7 +729,9 @@
 
             <td class="cell-mono">
               {% set vp = item.get('volume_profile') or {} %}
-              {% if vp.get('status') == 'success' %}
+              {% if not volume_profile_eligible %}
+                <span class="cell-muted">—</span>
+              {% elif vp.get('status') == 'success' %}
                 <div><strong>POC:</strong> {{ vp.get('poc', '—') }}</div>
                 <div><strong>VAH:</strong> {{ vp.get('vah', '—') }}</div>
                 <div><strong>VAL:</strong> {{ vp.get('val', '—') }}</div>
