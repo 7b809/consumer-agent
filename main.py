@@ -456,7 +456,15 @@ def _fetch_volume_profile_for_record(api, instrument_key, target_ist, profile_en
                 instrument_key, "minutes", "1", to_date, from_date
             )
             profile_candles = _sdk_response_candles(historical_response)
-        return calculate_fixed_range_volume_profile(profile_candles, profile_end)
+        profile = calculate_fixed_range_volume_profile(profile_candles, profile_end)
+        profile.update({
+            "calculation_source": "historical_plus_intraday" if is_intraday else "historical_only",
+            "requested_end_timestamp": profile_end.isoformat() if profile_end else None,
+            "actual_end_timestamp": profile.get("end_timestamp"),
+            "calculated_at": current_ist().isoformat(),
+            "algorithm_version": "fixed_range_v1",
+        })
+        return profile
     except Exception as exc:
         log_safe_error(logger, "Upstox volume profile fetch", exc, __file__)
         return {
@@ -1276,8 +1284,11 @@ def dashboard(
     )
 
     dashboard_requests = []
+    volume_profile_eligible = selected_date >= "2026-12-30"
     for stored_item in webhook_requests:
         display_item = dict(stored_item)
+        if not volume_profile_eligible:
+            display_item["volume_profile"] = None
         try:
             display_item["dashboard_json"] = json.dumps(
                 stored_item,
@@ -1362,6 +1373,8 @@ def dashboard(
             "p1_column": p1_column,
             "p1_column_label": p1_column_label,
             "selected_date": selected_date,
+            "volume_profile_cutoff_date": "2026-12-30",
+            "volume_profile_eligible": selected_date >= "2026-12-30",
             "webhooks": dashboard_requests,
             "webhook_count": daily_document.get("request_count", 0),
             "total_rows": daily_document.get("total_rows_received", 0),
