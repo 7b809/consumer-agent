@@ -225,9 +225,11 @@ def _adx(df: pd.DataFrame, length: int = 14) -> pd.Series:
 
 def _supertrend(src: pd.Series, atr_v: pd.Series, factor: float) -> pd.Series:
     n = len(src)
-    ub = (src + factor * atr_v).to_numpy(dtype=float)
-    lb = (src - factor * atr_v).to_numpy(dtype=float)
-    close = src.to_numpy(dtype=float)
+    # Pandas may expose read-only NumPy views here. Supertrend updates the
+    # final upper/lower bands in place, so explicitly allocate writable arrays.
+    ub = (src + factor * atr_v).to_numpy(dtype=float, copy=True)
+    lb = (src - factor * atr_v).to_numpy(dtype=float, copy=True)
+    close = src.to_numpy(dtype=float, copy=True)
     st = np.full(n, np.nan, dtype=float)
     direction = 1
 
