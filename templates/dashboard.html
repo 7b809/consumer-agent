@@ -710,7 +710,8 @@
             <th scope="col">Calc Price (S1)</th>
             <th scope="col">Pair</th>
             <th scope="col">Spot</th>
-            <th scope="col">XM Signal</th>
+            <th scope="col">TradingView XM Signal</th>
+            <th scope="col">Calculated XM-TradeEdgePro</th>
             <th scope="col">XM Opp Leg</th>
             <th scope="col">Valid</th>
             <th scope="col">Sandbox Order</th>
@@ -852,6 +853,25 @@
               {% endif %}
             </td>
 
+            <td class="cell-mono">
+              {% set xe = item.get('xmedge_signal') or {} %}
+              {% if xe.get('signal_type') %}
+                <div><strong>{{ xe.get('signal_type') }}</strong></div>
+                <div>Time: {{ xe.get('timestamp_ist') or '—' }}</div>
+                <div>Side: {{ xe.get('side') or '—' }}</div>
+                <div>Entry: {{ xe.get('entry') if xe.get('entry') is not none else '—' }}</div>
+                <div>SL: {{ xe.get('stoploss') if xe.get('stoploss') is not none else '—' }}</div>
+                <div>TP1: {{ xe.get('tp1') if xe.get('tp1') is not none else '—' }}</div>
+                <div>TP2: {{ xe.get('tp2') if xe.get('tp2') is not none else '—' }}</div>
+                <div>TP3: {{ xe.get('tp3') if xe.get('tp3') is not none else '—' }}</div>
+                <div>Trend: {{ xe.get('trend_state') or '—' }}</div>
+                <div>RSI: {{ xe.get('rsi') if xe.get('rsi') is not none else '—' }}</div>
+              {% elif xe.get('status') == 'error' %}
+                <span class="badge-soft badge-invalid">Calculation error</span>
+              {% else %}
+                <span class="cell-muted">—</span>
+              {% endif %}
+            </td>
             <td>{{ item.get('xm_opp_leg') or '—' }}</td>
 
             <td>
@@ -918,7 +938,7 @@
           {% endfor %}
 
           <tr id="tvFilterEmptyRow" hidden>
-            <td class="filter-empty-cell" colspan="23">
+            <td class="filter-empty-cell" colspan="24">
               <i class="bi bi-funnel"></i>
               No signal rows match the current filter.
             </td>
