@@ -644,6 +644,7 @@
             <th scope="col">Option Candle (O/H/L/C)</th>
             <th scope="col">Requested / Selected Candle</th>
             <th scope="col">Backend Calculated S1</th>
+            <th scope="col">Volume Profile (POC / VAH / VAL)</th>
             <th scope="col">Calc Price (S1)</th>
             <th scope="col">Pair</th>
             <th scope="col">Spot</th>
@@ -716,6 +717,23 @@
               {% endif %}
             </td>
             <td class="cell-mono cell-strong">{{ item.get('calc_s1_display') or '—' }}</td>
+
+            <td class="cell-mono">
+              {% set vp = item.get('volume_profile') or {} %}
+              {% if vp.get('status') == 'success' %}
+                <div><strong>POC:</strong> {{ vp.get('poc', '—') }}</div>
+                <div><strong>VAH:</strong> {{ vp.get('vah', '—') }}</div>
+                <div><strong>VAL:</strong> {{ vp.get('val', '—') }}</div>
+                <div class="cell-muted small">{{ vp.get('bars_used', 0) }} bars · {{ vp.get('total_volume', 0) }} vol</div>
+                <details class="payload-details">
+                  <summary><i class="bi bi-chevron-right chev"></i> Profile details</summary>
+                  <div class="payload-wrap"><pre class="payload">{{ vp | tojson(indent=2) }}</pre></div>
+                </details>
+              {% else %}
+                <span class="cell-muted">{{ vp.get('status', '—') }}</span>
+                {% if vp.get('reason') %}<div class="cell-muted small">{{ vp.get('reason') }}</div>{% endif %}
+              {% endif %}
+            </td>
 
             <td class="cell-mono">
               {% if item.get('calc_price_s1') is not none and item.get('calc_price_s1') != '' %}
@@ -822,7 +840,7 @@
           {% endfor %}
 
           <tr id="tvFilterEmptyRow" hidden>
-            <td class="filter-empty-cell" colspan="22">
+            <td class="filter-empty-cell" colspan="23">
               <i class="bi bi-funnel"></i>
               No signal rows match the current filter.
             </td>
