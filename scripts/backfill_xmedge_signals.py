@@ -4,6 +4,7 @@ Usage:
     python -m scripts.backfill_xmedge_signals --dry-run
     python -m scripts.backfill_xmedge_signals --apply
     python -m scripts.backfill_xmedge_signals --apply --retry-errors
+    python -m scripts.backfill_xmedge_signals --apply --start-date 2026-12-30 --end-date 2026-12-31
 
 The script updates existing raw_requests and instrument_searches array entries in place.
 It never appends or duplicates records and does not touch TradingView xm_signal or
@@ -88,7 +89,35 @@ def _persist_signal(collection, document_id, request_id, signal, has_raw, has_se
     return result.modified_count > 0
 
 
-def run_backfill(dry_run: bool = True, retry_errors: bool = False, limit: int | None = None) -> dict:
+def _build_date_query(start_date: str | None, end_date: str | None) -> dict:
+    """Build an inclusive filter for ISO YYYY-MM-DD daily document dates."""
+    if start_date:
+        datetime.strptime(start_date, "%Y-%m-%d")
+    if end_date:
+        datetime.strptime(end_date, "%Y-%m-%d")
+    if start_date and end_date and start_date > end_date:
+        raise ValueError("--start-date must be on or before --end-date")
+
+    bounds = {}
+    if start_date:
+        bounds["$gte"] = start_date
+    if end_date:
+        bounds["$lte"] = end_date
+    if not bounds:
+        return {}
+
+    # Daily documents use ISO date strings. Check all known date fields so the
+    # filter remains compatible with documents whose _id/date metadata differs.
+    return {"$or": [{field: bounds} for field in ("_id", "received_date", "trading_date")]}
+
+
+def run_backfill(
+    dry_run: bool = True,
+    retry_errors: bool = False,
+    limit: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict:
     collection = daily_webhook_collection()
     totals = {
         "documents": 0,
@@ -101,8 +130,9 @@ def run_backfill(dry_run: bool = True, retry_errors: bool = False, limit: int | 
         "updated": 0,
     }
 
+    date_query = _build_date_query(start_date, end_date)
     cursor = collection.find(
-        {},
+        date_query,
         {
             "_id": 1,
             "received_date": 1,
@@ -209,6 +239,8 @@ def main() -> int:
     mode.add_argument("--apply", action="store_true", help="Run calculations and update existing records in MongoDB.")
     parser.add_argument("--retry-errors", action="store_true", help="Recalculate records whose existing xmedge_signal status is error/failed.")
     parser.add_argument("--limit", type=int, default=None, help="Optional maximum number of daily documents to scan.")
+    parser.add_argument("--start-date", type=str, default=None, help="Inclusive first daily document date (YYYY-MM-DD).")
+    parser.add_argument("--end-date", type=str, default=None, help="Inclusive last daily document date (YYYY-MM-DD).")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -216,18 +248,26 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     dry_run = not args.apply
+    try:
+        _build_date_query(args.start_date, args.end_date)
+    except ValueError as exc:
+        parser.error(str(exc) if "time data" not in str(exc) else "Dates must use YYYY-MM-DD format.")
     logger.info(
-        "Starting XM Edge backfill mode=%s database=%s collection=%s retry_errors=%s",
+        "Starting XM Edge backfill mode=%s database=%s collection=%s retry_errors=%s date_range=%s..%s",
         "dry-run" if dry_run else "apply",
         settings.MONGO_DB_NAME,
         settings.MONGO_WEBHOOK_COLLECTION,
         args.retry_errors,
+        args.start_date or "MIN",
+        args.end_date or "MAX",
     )
     started = time.monotonic()
     totals = run_backfill(
         dry_run=dry_run,
         retry_errors=args.retry_errors,
         limit=args.limit,
+        start_date=args.start_date,
+        end_date=args.end_date,
     )
     totals["elapsed_seconds"] = round(time.monotonic() - started, 2)
     logger.info("XM Edge backfill summary: %s", totals)
