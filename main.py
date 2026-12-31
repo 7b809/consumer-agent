@@ -1,4 +1,5 @@
 import json
+import hashlib
 import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -6,7 +7,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import requests
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -617,6 +618,10 @@ def daily_webhook_collection():
     return db()[settings.MONGO_WEBHOOK_COLLECTION]
 
 
+def webhook_jobs_collection():
+    return db()[settings.MONGO_WEBHOOK_COLLECTION + "_jobs"]
+
+
 def daily_api_error_collection():
     return db()[settings.MONGO_API_ERRORS_COLLECTION]
 
@@ -902,6 +907,8 @@ def record_api_failure(request, exception, stage, status_code=500, request_id=No
 
 def connect_database():
     collection = daily_webhook_collection()
+    webhook_jobs_collection().create_index([("idempotency_key", 1)], unique=True, name="unique_webhook_idempotency_key")
+    webhook_jobs_collection().create_index([("status", 1), ("created_at", 1)], name="webhook_job_queue")
     collection.create_index(
         [("received_date", DESCENDING)],
         unique=True,
@@ -1119,115 +1126,238 @@ app.mount("/static", StaticFiles(directory=str(settings.STATIC)), name="static")
 templates = Jinja2Templates(directory=str(settings.TEMPLATES))
 
 
+def build_webhook_idempotency_key(metadata, row, payload):
+    """Stable TradingView alert identity, independent of HTTP retry/request UUID."""
+    identity = {
+        "source": metadata.get("source") or payload.get("source"),
+        "symbol": metadata.get("symbol") or row.get("symbol"),
+        "timeframe": metadata.get("timeframe"),
+        "session_ymd": metadata.get("session_ymd") or metadata.get("date") or row.get("date"),
+        "row_index": row.get("index", row.get("row_id")),
+        "st_time": row.get("st_time"),
+        "calc_strike": row.get("calc_strike"),
+        "xm_signal": row.get("xm_signal"),
+        "xm_time": row.get("xm_time"),
+    }
+    # If the alert does not expose a row index, the complete normalized payload
+    # still provides a deterministic retry key.
+    if identity["row_index"] is None:
+        identity["payload"] = payload
+    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def persist_webhook_intake(request, payload, metadata, row, payload_format, idempotency_key):
+    """Durably save the original TradingView payload and a queued processing record."""
+    received_ist = current_ist()
+    received_utc = received_ist.astimezone(timezone.utc)
+    received_date = received_ist.date().isoformat()
+    request_id = str(uuid4())
+    job = {
+        "idempotency_key": idempotency_key,
+        "request_id": request_id,
+        "received_date": received_date,
+        "created_at": received_utc,
+        "created_at_ist": received_ist.isoformat(),
+        "status": "queued",
+        "original_payload": payload,
+        "metadata": metadata,
+        "row": row,
+        "payload_format": payload_format,
+        "http_method": request.method,
+        "request_path": request.url.path,
+        "content_type": request.headers.get("content-type"),
+    }
+    try:
+        webhook_jobs_collection().insert_one(job)
+        raw_entry = {**metadata, **row}
+        raw_entry.update({
+            "request_id": request_id,
+            "idempotency_key": idempotency_key,
+            "received_at": received_utc,
+            "received_at_ist": received_ist.isoformat(),
+            "http_method": request.method,
+            "request_path": request.url.path,
+            "content_type": request.headers.get("content-type"),
+            "parse_status": "valid_json",
+            "payload_format": payload_format,
+            "processing_status": "queued",
+        })
+        search_entry = {
+            "request_id": request_id,
+            "idempotency_key": idempotency_key,
+            "received_at": received_utc,
+            "received_at_ist": received_ist.isoformat(),
+            "symbol": metadata.get("symbol", row.get("symbol")),
+            "calc_strike": row.get("calc_strike"),
+            "st_time": row.get("st_time"),
+            "date": metadata.get("date", row.get("date")),
+            "status": "queued",
+            "processing_status": "queued",
+        }
+        daily_webhook_collection().update_one(
+            {"_id": received_date},
+            {
+                "$setOnInsert": {"received_date": received_date, "created_at": received_utc},
+                "$set": {
+                    "last_received_at": received_utc,
+                    "last_received_at_ist": received_ist.isoformat(),
+                    "raw_payload_storage_enabled": True,
+                },
+                "$inc": {"request_count": 1, "valid_json_count": 1, "total_rows_received": 1},
+                "$push": {"raw_requests": raw_entry, "instrument_searches": search_entry},
+            },
+            upsert=True,
+        )
+        return {"request_id": request_id, "received_date": received_date, "duplicate": False}
+    except Exception:
+        # A duplicate idempotency key means TradingView retried an already accepted alert.
+        existing = webhook_jobs_collection().find_one({"idempotency_key": idempotency_key})
+        if existing:
+            return {
+                "request_id": existing["request_id"],
+                "received_date": existing["received_date"],
+                "duplicate": True,
+            }
+        raise
+
+
+def process_persisted_webhook(request_id):
+    """Run all slow work after the HTTP acknowledgement has been returned."""
+    jobs = webhook_jobs_collection()
+    job = jobs.find_one({"request_id": request_id})
+    if not job or job.get("status") in {"completed", "processing"}:
+        return
+    claimed = jobs.update_one(
+        {"_id": job["_id"], "status": "queued"},
+        {"$set": {"status": "processing", "started_at": current_ist().astimezone(timezone.utc)}},
+    )
+    if claimed.modified_count != 1:
+        return
+
+    metadata = job["metadata"]
+    row = dict(job["row"])
+    try:
+        instrument_result = search_instrument_for_webhook(row, metadata)
+        row.update(instrument_result)
+        if row.get("status") == "success":
+            candle_context = dict(metadata)
+            candle_context.update(row)
+            row.update(fetch_candle_data_for_record(candle_context, historical=False))
+        else:
+            row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
+
+        row.update(place_sandbox_order(metadata, row, request_id))
+        completed_at = current_ist().astimezone(timezone.utc)
+        row["processing_status"] = "completed"
+        row["processed_at"] = completed_at
+
+        raw_updates = {
+            **row,
+            "processing_status": "completed",
+            "processed_at": completed_at,
+        }
+        search_fields = (
+            "status", "query", "underlying_symbol", "instrument_key", "trading_symbol",
+            "calc_option_ticker", "ticker_expiry_code", "ticker_validation_status",
+            "name", "exchange", "expiry", "instrument_type", "strike_price", "lot_size",
+            "underlying_key", "candle_status", "candle_timestamp", "requested_candle_timestamp",
+            "selected_candle_timestamp", "candle_match_type", "candle_data", "calc_s1",
+            "instrument_error_code", "candle_error_code", "volume_profile",
+            "order_status", "order_tag", "order_error_code", "order_http_status", "order_response",
+        )
+        search_updates = {key: row[key] for key in search_fields if key in row}
+        search_updates.update({"processing_status": "completed", "processed_at": completed_at})
+        collection = daily_webhook_collection()
+        collection.update_one(
+            {"_id": job["received_date"]},
+            {"$set": {
+                **{f"raw_requests.$[item].{key}": value for key, value in raw_updates.items()},
+                **{f"instrument_searches.$[item].{key}": value for key, value in search_updates.items()},
+            }},
+            array_filters=[
+                {"item.request_id": request_id},
+                {"item.request_id": request_id},
+            ],
+        )
+        jobs.update_one(
+            {"_id": job["_id"]},
+            {"$set": {"status": "completed", "completed_at": completed_at, "result": {
+                "instrument_status": row.get("status"),
+                "candle_status": row.get("candle_status"),
+                "order_status": row.get("order_status"),
+            }}},
+        )
+        logger.info("Webhook background processing completed request_id=%s", request_id)
+    except Exception as exc:
+        failed_at = current_ist().astimezone(timezone.utc)
+        log_safe_error(logger, "Webhook background processing", exc, __file__)
+        jobs.update_one(
+            {"_id": job["_id"]},
+            {"$set": {"status": "error", "error_type": type(exc).__name__, "failed_at": failed_at}},
+        )
+        daily_webhook_collection().update_one(
+            {"_id": job["received_date"], "raw_requests.request_id": request_id},
+            {"$set": {
+                "raw_requests.$.processing_status": "error",
+                "raw_requests.$.processing_error": type(exc).__name__,
+            }},
+        )
+        daily_webhook_collection().update_one(
+            {"_id": job["received_date"], "instrument_searches.request_id": request_id},
+            {"$set": {
+                "instrument_searches.$.processing_status": "error",
+                "instrument_searches.$.processing_error": type(exc).__name__,
+            }},
+        )
+
+
 @app.post("/webhook/tradingview")
-async def receive_tradingview_webhook(request: Request):
+async def receive_tradingview_webhook(request: Request, background_tasks: BackgroundTasks):
     request_id = str(uuid4())
     logger.info("TradingView webhook received request_id=%s path=%s", request_id, request.url.path)
-
     try:
         request_bytes = await request.body()
+        payload = json.loads(request_bytes)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        record_api_failure(request, exc, "parse_request_json", 400, request_id)
+        raise HTTPException(status_code=400, detail="Invalid JSON") from None
     except Exception as exc:
         record_api_failure(request, exc, "read_request_body", 400, request_id)
-        log_safe_error(logger, "TradingView request body read", exc, __file__)
         raise HTTPException(status_code=400, detail="Unable to read request body") from None
 
     try:
-        payload = json.loads(request_bytes)
-    except (json.JSONDecodeError, UnicodeDecodeError) as parse_exc:
-        record_api_failure(request, parse_exc, "parse_request_json", 400, request_id)
-        try:
-            received_ist = current_ist()
-            update_daily_request_counters(
-                received_ist.date().isoformat(),
-                received_ist.astimezone(timezone.utc),
-                received_ist,
-                {"request_count": 1, "invalid_json_count": 1},
-            )
-        except Exception as exc:
-            record_api_failure(request, exc, "persist_invalid_json_counters", 503, request_id)
-            log_safe_error(logger, "Invalid JSON counter persistence", exc, __file__)
-            raise HTTPException(status_code=503, detail="Webhook storage unavailable") from None
-
-        logger.warning("Invalid JSON webhook rejected request_id=%s", request_id)
-        raise HTTPException(status_code=400, detail="Invalid JSON; parse failure was recorded") from None
-
-    metadata = None
-    row = None
-    payload_format = None
-    try:
         metadata, row, payload_format = normalize_webhook_payload(payload)
-        validation_error = None
-        validation_stage = None
-    except ValueError as exc:
-        validation_error = exc
-        error_text = str(exc).lower()
-        if "metadata" in error_text:
-            validation_stage = "validate_metadata_object"
-        elif "row" in error_text:
-            validation_stage = "validate_row_object"
-        elif "rows" in error_text or "exactly one" in error_text:
-            validation_stage = "validate_legacy_rows"
-        else:
-            validation_stage = "validate_payload_object"
-
-    if validation_error is not None:
-        record_api_failure(request, validation_error, validation_stage, 422, request_id)
-        try:
-            received_ist = current_ist()
-            update_daily_request_counters(
-                received_ist.date().isoformat(),
-                received_ist.astimezone(timezone.utc),
-                received_ist,
-                {"request_count": 1, "valid_json_count": 1, "invalid_row_count": 1},
-            )
-        except Exception as exc:
-            record_api_failure(request, exc, "persist_invalid_row_counters", 503, request_id)
-            log_safe_error(logger, "Invalid row counter persistence", exc, __file__)
-            raise HTTPException(status_code=503, detail="Webhook storage unavailable") from None
-        logger.warning("Webhook rejected request_id=%s stage=%s", request_id, validation_stage)
-        raise HTTPException(status_code=422, detail=str(validation_error))
-
-    instrument_result = search_instrument_for_webhook(row, metadata)
-    row.update(instrument_result)
-    logger.info(
-        "Webhook instrument resolution request_id=%s status=%s calc_strike=%s calc_option_ticker=%s instrument_key_present=%s",
-        request_id, row.get("status"), row.get("calc_strike"), row.get("calc_option_ticker"), bool(row.get("instrument_key")),
-    )
-    if row.get("status") == "success":
-        candle_context = dict(metadata)
-        candle_context.update(row)
-        row.update(fetch_candle_data_for_record(candle_context, historical=False))
-    else:
-        row.update({"candle_status": "skipped", "candle_error_code": "instrument_search_not_successful"})
-    logger.info(
-        "Webhook option calculation request_id=%s candle_status=%s candle_timestamp=%s calc_s1=%s candle_error=%s",
-        request_id, row.get("candle_status"), row.get("candle_timestamp"), row.get("calc_s1"), row.get("candle_error_code"),
-    )
-
-    row.update(place_sandbox_order(metadata, row, request_id))
+        idempotency_key = build_webhook_idempotency_key(metadata, row, payload)
+    except (ValueError, TypeError) as exc:
+        record_api_failure(request, exc, "validate_payload", 422, request_id)
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
     try:
-        saved = save_webhook_request(
-            request=request,
-            metadata=metadata,
-            row=row,
-            payload_format=payload_format,
-            request_id=request_id,
+        accepted = persist_webhook_intake(
+            request, payload, metadata, row, payload_format, idempotency_key
         )
     except Exception as exc:
-        record_api_failure(request, exc, "persist_webhook", 503, request_id)
-        log_safe_error(logger, "TradingView webhook persistence", exc, __file__)
-        logger.error("Webhook persistence failed request_id=%s", request_id)
-        raise HTTPException(
-            status_code=503,
-            detail="Webhook storage unavailable; request was not confirmed",
-        ) from None
+        record_api_failure(request, exc, "persist_webhook_intake", 503, request_id)
+        log_safe_error(logger, "TradingView intake persistence", exc, __file__)
+        raise HTTPException(status_code=503, detail="Webhook storage unavailable; payload was not acknowledged") from None
 
-    return {
-        "status": "success",
-        "message": "Webhook appended to daily document",
-        **saved,
-    }
+    if not accepted["duplicate"]:
+        background_tasks.add_task(process_persisted_webhook, accepted["request_id"])
+    logger.info(
+        "TradingView webhook acknowledged request_id=%s duplicate=%s idempotency_key=%s",
+        accepted["request_id"], accepted["duplicate"], idempotency_key,
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "status": "accepted",
+            "message": "Payload persisted; processing queued",
+            "request_id": accepted["request_id"],
+            "duplicate": accepted["duplicate"],
+            "processing_status": "queued" if not accepted["duplicate"] else "already_received",
+        },
+    )
 
 
 @app.get("/health")
