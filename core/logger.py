@@ -1,6 +1,7 @@
 """Project logger with rotating files and sanitized exception reporting."""
 import logging
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,13 +24,33 @@ def project_relative_path(source_file):
         return Path(str(source_file)).name
 
 
+def _safe_exception_message(exception):
+    """Return useful exception context while masking common credential formats."""
+    message = str(exception).replace("\\r", " ").replace("\\n", " ").strip()
+    # Mask bearer credentials and common secret-bearing key/value pairs.
+    message = re.sub(
+        r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]+=*",
+        r"\\1[REDACTED]",
+        message,
+    )
+    message = re.sub(
+        r"(?i)(access[_-]?token|api[_-]?token|refresh[_-]?token|password|passwd|secret|authorization)"
+        r"(\\s*[:=]\\s*)([^\\s,;&]+)",
+        r"\\1\\2[REDACTED]",
+        message,
+    )
+    # Avoid excessively large provider/client exception strings in logs.
+    return message[:500] if message else "(no exception message)"
+
+
 def log_safe_error(logger, action, exception, source_file):
-    """Log failure context without exception text, tracebacks, secrets, or absolute paths."""
+    """Log concise exception details with common credentials redacted."""
     logger.error(
-        "%s failed at %s exception_type=%s",
+        "%s failed at %s exception_type=%s exception_message=%s",
         action,
         project_relative_path(source_file),
         type(exception).__name__,
+        _safe_exception_message(exception),
     )
 
 
