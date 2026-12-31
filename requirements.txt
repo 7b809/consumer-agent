@@ -6,3 +6,5 @@ jinja2
 tzdata
 requests
 upstox-python-sdk
+numpy
+pandas
