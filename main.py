@@ -1172,6 +1172,7 @@ def persist_webhook_intake(request, payload, metadata, row, payload_format, idem
         webhook_jobs_collection().insert_one(job)
         raw_entry = {**metadata, **row}
         raw_entry.update({
+            "original_payload": payload,
             "request_id": request_id,
             "idempotency_key": idempotency_key,
             "received_at": received_utc,
@@ -1272,12 +1273,12 @@ def process_persisted_webhook(request_id):
         collection.update_one(
             {"_id": job["received_date"]},
             {"$set": {
-                **{f"raw_requests.$[item].{key}": value for key, value in raw_updates.items()},
-                **{f"instrument_searches.$[item].{key}": value for key, value in search_updates.items()},
+                **{f"raw_requests.$[rawItem].{key}": value for key, value in raw_updates.items()},
+                **{f"instrument_searches.$[searchItem].{key}": value for key, value in search_updates.items()},
             }},
             array_filters=[
-                {"item.request_id": request_id},
-                {"item.request_id": request_id},
+                {"rawItem.request_id": request_id},
+                {"searchItem.request_id": request_id},
             ],
         )
         jobs.update_one(
