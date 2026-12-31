@@ -506,21 +506,11 @@ def fetch_candle_data_for_record(record, historical=False):
             if match is not None:
                 match_type = "fallback_latest_available"
 
-        profile_end = match["timestamp"] if match else None
-        if profile_end is None:
-            prior = _find_latest_prior_candle(candles, target_ist)
-            profile_end = prior["timestamp"] if prior else None
-        volume_profile = (
-            _fetch_volume_profile_for_record(
-                api, instrument_key, target_ist, profile_end, candles, is_intraday
-            ) if profile_end else {
-                "status": "not_found",
-                "reason": "no_eligible_candle_for_profile_end",
-                "lookback_bars": 100,
-                "rows": 24,
-                "value_area_pct": 70.0,
-                "end_timestamp": None,
-            }
+        # Profile end is the matched candle when available; otherwise use the ST timestamp
+        # and let the full historical+intraday series choose the nearest candle at/before it.
+        profile_end = match["timestamp"] if match else target_ist
+        volume_profile = _fetch_volume_profile_for_record(
+            api, instrument_key, target_ist, profile_end, candles, is_intraday
         )
 
         if match is None:
