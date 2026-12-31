@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import logging
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
@@ -11,7 +10,9 @@ import numpy as np
 import pandas as pd
 import upstox_client
 
-logger = logging.getLogger(__name__)
+from core.logger import get_logger
+
+logger = get_logger(__file__)
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -127,6 +128,7 @@ def fetch_candles_batched(api_instance, instrument_key, unit='minutes', interval
         response = api_instance.get_historical_candle_data1(instrument_key, unit, interval, last.isoformat(), first.isoformat())
         return _parse_candles_to_df(_extract_candles(response))
     frames = []
+    batch_errors = []
     workers = max(1, min(8, len(ranges) + int(include_intraday and end_d == now_ist.date())))
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='xmedge-candles') as pool:
         futures = {pool.submit(fetch_range, bounds): bounds for bounds in ranges}
@@ -140,6 +142,7 @@ def fetch_candles_batched(api_instance, instrument_key, unit='minutes', interval
                 if not frame.empty: frames.append(frame)
                 logger.info('XM Edge history batch %s..%s candles=%s', first, last, len(frame))
             except Exception as exc:
+                batch_errors.append((first, last, type(exc).__name__))
                 logger.warning('XM Edge history batch failed %s..%s type=%s', first, last, type(exc).__name__)
         if intraday_future is not None:
             try:
@@ -147,7 +150,10 @@ def fetch_candles_batched(api_instance, instrument_key, unit='minutes', interval
                 if not frame.empty: frames.append(frame)
                 logger.info('XM Edge intraday candles=%s', len(frame))
             except Exception as exc:
+                batch_errors.append(('intraday', 'intraday', type(exc).__name__))
                 logger.warning('XM Edge intraday fetch failed type=%s', type(exc).__name__)
+    if batch_errors:
+        raise RuntimeError('One or more XM Edge candle requests failed; calculation will be retried')
     if not frames:
         return pd.DataFrame(columns=['timestamp', 'open', 'high', 'low', 'close', 'volume', 'oi'])
     return pd.concat(frames, ignore_index=True).drop_duplicates(subset=['timestamp'], keep='last').sort_values('timestamp').reset_index(drop=True)
