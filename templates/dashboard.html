@@ -1159,11 +1159,6 @@
       var metrics = node('div','market-metric-grid');
       metrics.appendChild(metric('POC',vp.poc)); metrics.appendChild(metric('VAH',vp.vah)); metrics.appendChild(metric('VAL',vp.val));
       profile.appendChild(metrics);
-      kv(profile, [
-        ['Status',vp.status], ['Bars used',vp.bars_used], ['Total volume',vp.total_volume],
-        ['Buy volume',vp.buy_volume], ['Sell volume',vp.sell_volume], ['Delta',vp.delta],
-        ['Profile source',vp.calculation_source], ['Profile end',vp.actual_end_timestamp || vp.end_timestamp]
-      ]);
       var xe = data.xmedge_signal || {};
       var signal = section(body,'XM-TradeEdgePro','bi-activity');
       var signalBox = node('div','market-signal');
