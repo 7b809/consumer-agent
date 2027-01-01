@@ -29,6 +29,11 @@ class Settings:
     INSTRUMENT_SEARCH_TIMEOUT_SECONDS = float(os.getenv("INSTRUMENT_SEARCH_TIMEOUT_SECONDS", "20"))
     UPSTOX_ACCESS_TOKEN = os.getenv("UPSTOX_ACCESS_TOKEN", "")
 
+    # Exact 1-minute candle completion and retry policy (seconds).
+    CANDLE_COMPLETION_GRACE_SECONDS = max(0.0, float(os.getenv("CANDLE_COMPLETION_GRACE_SECONDS", "10")))
+    CANDLE_FETCH_RETRY_INTERVAL_SECONDS = max(0.1, float(os.getenv("CANDLE_FETCH_RETRY_INTERVAL_SECONDS", "5")))
+    CANDLE_FETCH_RETRY_TIMEOUT_SECONDS = max(0.0, float(os.getenv("CANDLE_FETCH_RETRY_TIMEOUT_SECONDS", "60")))
+
     # Shared Sandbox host; future order/exit endpoints can use this base URL.
     SANDBOX_ORDER_URL = os.getenv("SANDBOX_ORDER_URL", "https://sandbox.novag7.in").rstrip("/")
     SANDBOX_API_TOKEN = os.getenv("SANDBOX_API_TOKEN", "")
