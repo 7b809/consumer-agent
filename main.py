@@ -1428,6 +1428,15 @@ def process_persisted_webhook(request_id):
         else:
             row.update({'candle_status': 'skipped', 'candle_error_code': 'instrument_search_not_successful'})
             row['xmedge_signal'] = {'status': 'skipped', 'reason': 'instrument_search_not_successful'}
+            row["market_analysis"] = {
+                "status": "skipped",
+                "requested_st_time": row.get("st_time"),
+                "instruments": {
+                    "selected_option": {"status": "skipped", "reason": "instrument_search_not_successful"},
+                    "opposite_option": {"status": "skipped", "reason": "instrument_search_not_successful"},
+                    "underlying_index": {"status": "skipped", "reason": "instrument_search_not_successful"},
+                },
+            }
 
         row.update(place_sandbox_order(metadata, row, request_id))
         completed_at = current_ist().astimezone(timezone.utc)
@@ -1446,7 +1455,7 @@ def process_persisted_webhook(request_id):
             "underlying_key", "candle_status", "candle_timestamp", "requested_candle_timestamp",
             "selected_candle_timestamp", "candle_match_type", "candle_data", "calc_s1",
             "instrument_error_code", "candle_error_code", "volume_profile", "xmedge_signal", "market_analysis",
-            "order_status", "order_tag", "order_error_code", "order_http_status", "order_response", "market_analysis",
+            "order_status", "order_tag", "order_error_code", "order_http_status", "order_response",
         )
         search_updates = {key: row[key] for key in search_fields if key in row}
         search_updates.update({"processing_status": "completed", "processed_at": completed_at})
