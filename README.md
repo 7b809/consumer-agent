@@ -370,3 +370,25 @@ python -m scripts.backfill_xmedge_signals --apply --retry-errors --start-date 20
 
 The script is resumable: successful XM Edge and market-analysis results are
 skipped on subsequent runs, while missing or failed analysis can be retried.
+
+
+## Application structure
+
+The HTTP application entry point is `main.py`. Trading-domain work is separated
+into service modules:
+
+- `services/instrument_service.py`: option ticker parsing, identity validation,
+  instrument search and compact instrument normalization.
+- `services/candle_service.py`: Upstox candle retrieval, exact timestamp and OHLC
+  validation, completion wait/retry policy, and volume-profile calculations.
+- `services/market_analysis_service.py`: selected option, opposite option and
+  NIFTY 50 orchestration plus XM Edge calculation.
+- `services/xmedge_signal_service.py`: XM TradeEdge signal engine.
+
+Run unit tests locally with:
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip install pytest
+python -m pytest
+```
