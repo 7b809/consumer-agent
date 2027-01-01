@@ -515,7 +515,7 @@ def fetch_candle_data_for_record(record, historical=False):
         exact_match = _find_exact_candle(candles, target_ist)
         match = exact_match
         match_type = "exact_match" if exact_match else None
-        if match is None and is_intraday:
+        if match is None:
             match = _find_latest_prior_candle(candles, target_ist)
             if match is not None:
                 match_type = "fallback_latest_available"
@@ -576,6 +576,12 @@ def fetch_candle_data_for_record(record, historical=False):
             "selected_candle_timestamp": timestamp.isoformat(),
             "candle_timestamp": timestamp.isoformat(),
             "candle_data": f"O:{open_price:.2f} H:{high_price:.2f} L:{low_price:.2f} C:{close_price:.2f}",
+            "ohlc": {
+                "open": round(open_price, 2),
+                "high": round(high_price, 2),
+                "low": round(low_price, 2),
+                "close": round(close_price, 2),
+            },
             "calc_s1": s1,
             "volume_profile": volume_profile,
         }
