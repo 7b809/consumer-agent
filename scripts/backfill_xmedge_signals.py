@@ -147,7 +147,8 @@ def run_backfill(
         "skipped_existing": 0,
         "skipped_missing_instrument": 0,
         "failed": 0,
-        "updated": 0,\n        "market_analysis_calculated": 0,
+        "updated": 0,
+        "market_analysis_calculated": 0,
     }
 
     date_query = _build_date_query(start_date, end_date)
