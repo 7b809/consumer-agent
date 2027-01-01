@@ -1307,13 +1307,13 @@ def _search_matching_option_instrument(primary, opposite_type):
     response = requests.get(
         endpoint,
         headers={"Accept": "application/json", "X-API-Key": (settings.INSTRUMENT_SEARCH_API_KEY or "").strip()},
-        params={"query": query, "records": 50, "page_number": 1},
+        params={"query": query, "records": 30, "page_number": 1},
         timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS,
     )
     if not response.ok:
         _log_http_response_diagnostic(
             logger, "Opposite option instrument search", response,
-            params={"query": query, "records": 50, "page_number": 1},
+            params={"query": query, "records": 30, "page_number": 1},
         )
         response.raise_for_status()
     try:
