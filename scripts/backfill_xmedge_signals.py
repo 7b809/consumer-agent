@@ -233,12 +233,14 @@ def run_backfill(
                         totals["failed"] += 1
                 if updated:
                     totals["updated"] += 1
+                signal_result = signal if not signal_done else current_signal
                 logger.info(
-                    "Backfill record document=%s request_id=%s status=%s signal=%s",
+                    "Backfill record document=%s request_id=%s signal_status=%s signal=%s market_analysis_status=%s",
                     document_id,
                     request_id,
-                    signal.get("status"),
-                    signal.get("signal_type") or "NONE",
+                    signal_result.get("status") if isinstance(signal_result, dict) else "not_calculated",
+                    (signal_result.get("signal_type") or "NONE") if isinstance(signal_result, dict) else "NONE",
+                    analysis.get("status") if "analysis" in locals() and isinstance(analysis, dict) else "already_processed",
                 )
             except Exception:
                 totals["failed"] += 1
