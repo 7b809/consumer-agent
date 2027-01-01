@@ -507,117 +507,131 @@ def _fetch_volume_profile_for_record(api, instrument_key, target_ist, profile_en
         }
 
 
+def _wait_for_required_candle_completion(target_ist):
+    """Wait until the requested 1-minute candle and feed grace period have elapsed."""
+    from datetime import timedelta
+    grace_seconds = max(0.0, float(settings.CANDLE_COMPLETION_GRACE_SECONDS))
+    available_at = target_ist + timedelta(minutes=1, seconds=grace_seconds)
+    wait_seconds = max(0.0, (available_at - current_ist()).total_seconds())
+    if wait_seconds > 0:
+        logger.info("Waiting for required candle target=%s available_at=%s wait_seconds=%.2f",
+                    target_ist.isoformat(), available_at.isoformat(), wait_seconds)
+        time.sleep(wait_seconds)
+    return available_at
+
+
 def fetch_candle_data_for_record(record, historical=False):
-    """Fetch option candle/S1 and fixed-range volume profile for the ST timestamp."""
+    """Fetch only the exact completed 1-minute candle; never substitute another candle."""
     instrument_key = record.get("instrument_key")
     if not instrument_key:
-        return {
-            "candle_status": "skipped",
-            "candle_error_code": "instrument_key_missing",
-            "volume_profile": {"status": "skipped", "reason": "instrument_key_missing"},
-        }
+        return {"candle_status": "skipped", "candle_error_code": "instrument_key_missing",
+                "volume_profile": {"status": "skipped", "reason": "instrument_key_missing"}}
     target_ist = None
     try:
         target_ist = _record_date_and_time(record)
         api = _upstox_history_api()
         is_intraday = target_ist.date() == current_ist().date()
+        attempts = 0
         if is_intraday:
-            response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
+            available_at = _wait_for_required_candle_completion(target_ist)
+            retry_interval = max(0.1, float(settings.CANDLE_FETCH_RETRY_INTERVAL_SECONDS))
+            retry_timeout = max(0.0, float(settings.CANDLE_FETCH_RETRY_TIMEOUT_SECONDS))
+            deadline = time.monotonic() + retry_timeout
+            candles, match, last_error = [], None, None
+            while True:
+                attempts += 1
+                try:
+                    response = api.get_intra_day_candle_data(instrument_key, "minutes", "1")
+                    candles = _sdk_response_candles(response)
+                    match = _find_exact_candle(candles, target_ist)
+                    last_error = None
+                except Exception as exc:
+                    last_error = exc
+                    log_safe_error(logger, "Upstox exact intraday candle retry", exc, __file__)
+                if match is not None:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(retry_interval, remaining))
+            if match is None and last_error is not None and not candles:
+                raise last_error
+            if match is None:
+                diagnostics = _candle_diagnostic_summary(candles, target_ist)
+                logger.warning("Exact candle unavailable instrument_key=%s target=%s attempts=%s closest=%s",
+                               instrument_key, target_ist.isoformat(), attempts,
+                               diagnostics["closest_timestamp"])
+                return {
+                    "candle_status": "not_found",
+                    "candle_error_code": "exact_candle_unavailable_after_timeout",
+                    "requested_candle_timestamp": target_ist.isoformat(),
+                    "selected_candle_timestamp": None,
+                    "candle_match_type": "not_found",
+                    "candle_fetch_attempts": attempts,
+                    "candle_available_after": available_at.isoformat(),
+                    "volume_profile": {"status": "skipped",
+                                       "reason": "required_exact_candle_unavailable",
+                                       "requested_end_timestamp": target_ist.isoformat()},
+                }
         elif historical:
             date_text = target_ist.date().isoformat()
-            response = api.get_historical_candle_data1(
-                instrument_key, "minutes", "1", date_text, date_text
-            )
+            response = api.get_historical_candle_data1(instrument_key, "minutes", "1", date_text, date_text)
+            candles = _sdk_response_candles(response)
+            attempts = 1
+            match = _find_exact_candle(candles, target_ist)
+            if match is None:
+                diagnostics = _candle_diagnostic_summary(candles, target_ist)
+                logger.warning("Exact historical candle not found instrument_key=%s target=%s closest=%s",
+                               instrument_key, target_ist.isoformat(), diagnostics["closest_timestamp"])
+                return {
+                    "candle_status": "not_found",
+                    "candle_error_code": "exact_historical_candle_not_found",
+                    "requested_candle_timestamp": target_ist.isoformat(),
+                    "selected_candle_timestamp": None,
+                    "candle_match_type": "not_found",
+                    "candle_fetch_attempts": attempts,
+                    "volume_profile": {"status": "skipped",
+                                       "reason": "required_exact_candle_unavailable",
+                                       "requested_end_timestamp": target_ist.isoformat()},
+                }
         else:
-            return {
-                "candle_status": "error",
-                "candle_error_code": "historical_date_requires_backfill_mode",
-                "volume_profile": {"status": "skipped", "reason": "historical_date_requires_backfill_mode"},
-            }
+            return {"candle_status": "error",
+                    "candle_error_code": "historical_date_requires_backfill_mode",
+                    "requested_candle_timestamp": target_ist.isoformat(),
+                    "selected_candle_timestamp": None,
+                    "candle_match_type": "error",
+                    "volume_profile": {"status": "skipped",
+                                       "reason": "historical_date_requires_backfill_mode"}}
 
-        candles = _sdk_response_candles(response)
-        exact_match = _find_exact_candle(candles, target_ist)
-        match = exact_match
-        match_type = "exact_match" if exact_match else None
-        if match is None:
-            match = _find_latest_prior_candle(candles, target_ist)
-            if match is not None:
-                match_type = "fallback_latest_available"
-
-        # Profile end is the matched candle when available; otherwise use the ST timestamp
-        # and let the full historical+intraday series choose the nearest candle at/before it.
-        profile_end = match["timestamp"] if match else target_ist
+        # Candle-dependent calculations run only after exact OHLC validation.
         volume_profile = _fetch_volume_profile_for_record(
-            api, instrument_key, target_ist, profile_end, candles, is_intraday
+            api, instrument_key, target_ist, match["timestamp"], candles, is_intraday
         )
-
-        if match is None:
-            diagnostics = _candle_diagnostic_summary(candles, target_ist)
-            logger.warning(
-                "Upstox candle lookup not found instrument_key=%s webhook_date=%s st_time=%s "
-                "target_ist=%s candle_count=%s first_timestamp=%s last_timestamp=%s "
-                "timestamps_timezone_aware=%s closest_timestamp=%s historical=%s",
-                instrument_key, record.get("date") or record.get("session_ymd"),
-                record.get("st_time"), target_ist.isoformat(), diagnostics["candle_count"],
-                diagnostics["first_timestamp"], diagnostics["last_timestamp"],
-                diagnostics["timestamps_timezone_aware"], diagnostics["closest_timestamp"],
-                historical,
-            )
-            return {
-                "candle_status": "not_found",
-                "candle_error_code": "exact_candle_not_found",
-                "requested_candle_timestamp": target_ist.isoformat(),
-                "selected_candle_timestamp": None,
-                "candle_match_type": "not_found",
-                "volume_profile": volume_profile,
-            }
-
         timestamp = match["timestamp"]
-        open_price, high_price, low_price, close_price = (
-            match["open"], match["high"], match["low"], match["close"]
-        )
-        pivot = (high_price + low_price + close_price) / 3
-        s1 = round((2 * pivot) - high_price, 2)
-
-        if match_type == "fallback_latest_available":
-            diagnostics = _candle_diagnostic_summary(candles, target_ist)
-            logger.warning(
-                "Upstox candle fallback used instrument_key=%s webhook_date=%s st_time=%s "
-                "requested_timestamp=%s selected_timestamp=%s candle_count=%s "
-                "first_timestamp=%s last_timestamp=%s timestamps_timezone_aware=%s "
-                "closest_timestamp=%s",
-                instrument_key, record.get("date") or record.get("session_ymd"),
-                record.get("st_time"), target_ist.isoformat(), timestamp.isoformat(),
-                diagnostics["candle_count"], diagnostics["first_timestamp"],
-                diagnostics["last_timestamp"], diagnostics["timestamps_timezone_aware"],
-                diagnostics["closest_timestamp"],
-            )
-
+        o, h, l, c = match["open"], match["high"], match["low"], match["close"]
+        pivot = (h + l + c) / 3
         return {
-            "candle_status": match_type,
-            "candle_match_type": match_type,
+            "candle_status": "exact_match",
+            "candle_match_type": "exact_match",
             "requested_candle_timestamp": target_ist.isoformat(),
             "selected_candle_timestamp": timestamp.isoformat(),
             "candle_timestamp": timestamp.isoformat(),
-            "candle_data": f"O:{open_price:.2f} H:{high_price:.2f} L:{low_price:.2f} C:{close_price:.2f}",
-            "ohlc": {
-                "open": round(open_price, 2),
-                "high": round(high_price, 2),
-                "low": round(low_price, 2),
-                "close": round(close_price, 2),
-            },
-            "calc_s1": s1,
+            "candle_fetch_attempts": attempts,
+            "candle_data": f"O:{o:.2f} H:{h:.2f} L:{l:.2f} C:{c:.2f}",
+            "ohlc": {"open": round(o, 2), "high": round(h, 2),
+                     "low": round(l, 2), "close": round(c, 2)},
+            "calc_s1": round((2 * pivot) - h, 2),
             "volume_profile": volume_profile,
         }
     except Exception as exc:
-        log_safe_error(logger, "Upstox option candle fetch", exc, __file__)
+        log_safe_error(logger, "Upstox exact candle fetch", exc, __file__)
         return {
             "candle_status": "error",
             "candle_error_code": "historical_candle_fetch_failed" if historical else "intraday_candle_fetch_failed",
             "requested_candle_timestamp": target_ist.isoformat() if target_ist else None,
             "selected_candle_timestamp": None,
             "candle_match_type": "error",
-            "volume_profile": {"status": "error", "reason": "candle_processing_failed"},
+            "volume_profile": {"status": "skipped", "reason": "required_exact_candle_unavailable"},
         }
 
 
