@@ -130,6 +130,25 @@ def compact_selected_instrument(instrument):
     return {field: instrument[field] for field in allowed_fields if field in instrument}
 
 
+
+def _log_http_response_diagnostic(logger_instance, operation, response, request_id=None, params=None):
+    """Log actionable HTTP failure details without exposing request credentials."""
+    try:
+        body = (response.text or "")[:3000]
+    except Exception:
+        body = "<response body unavailable>"
+    logger_instance.error(
+        "%s HTTP response diagnostic request_id=%s status=%s method=%s url=%s params=%s content_type=%s response_body=%s",
+        operation,
+        request_id or "N/A",
+        getattr(response, "status_code", None),
+        getattr(getattr(response, "request", None), "method", None) or "GET",
+        getattr(response, "url", None),
+        params or {},
+        getattr(response, "headers", {}).get("Content-Type") if getattr(response, "headers", None) else None,
+        body.replace("\\n", " ") if isinstance(body, str) else body,
+    )
+
 def search_instrument_for_webhook(row, metadata):
     """Search Upstox and return a compact, identity-checked option record."""
     calc_strike = row.get("calc_strike")
@@ -158,7 +177,12 @@ def search_instrument_for_webhook(row, metadata):
             params={"query": query, "records": 30, "page_number": 1},
             timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS,
         )
-        response.raise_for_status()
+        if not response.ok:
+            _log_http_response_diagnostic(
+                logger, "Primary option instrument search", response,
+                params={"query": query, "records": 30, "page_number": 1},
+            )
+            response.raise_for_status()
         try:
             payload = response.json()
         except ValueError as exc:
@@ -1286,8 +1310,18 @@ def _search_matching_option_instrument(primary, opposite_type):
         params={"query": query, "records": 50, "page_number": 1},
         timeout=settings.INSTRUMENT_SEARCH_TIMEOUT_SECONDS,
     )
-    response.raise_for_status()
-    payload = response.json()
+    if not response.ok:
+        _log_http_response_diagnostic(
+            logger, "Opposite option instrument search", response,
+            params={"query": query, "records": 50, "page_number": 1},
+        )
+        response.raise_for_status()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ValueError(
+            f"Opposite option search returned invalid JSON (HTTP {response.status_code})"
+        ) from exc
     results = payload.get("data", []) if isinstance(payload, dict) else []
     expected_expiry = str(expiry)[:10]
     matches = []
@@ -1364,7 +1398,19 @@ def build_market_analysis(row, metadata, request_id, historical=False):
         opposite = _search_matching_option_instrument(selected, opposite_type)
     except Exception as exc:
         log_safe_error(logger, "Market analysis opposite option lookup", exc, __file__)
-        opposite = {"status": "error", "error_type": type(exc).__name__}
+        opposite = {
+            "status": "error",
+            "error_type": type(exc).__name__,
+            "error_message": str(exc)[:1000],
+            "lookup_query": (
+                f"{selected.get('strike_price')} "
+                f"{'PE' if str(selected.get('instrument_type') or '').upper() == 'CE' else 'CE'}"
+            ),
+            "selected_instrument_key": selected.get("instrument_key"),
+            "selected_trading_symbol": selected.get("trading_symbol"),
+            "selected_expiry": selected.get("expiry"),
+            "selected_underlying": selected.get("underlying_symbol"),
+        }
     index = {
         "instrument_key": "NSE_INDEX|Nifty 50",
         "trading_symbol": "NIFTY 50",
