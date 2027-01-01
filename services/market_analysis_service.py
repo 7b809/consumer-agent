@@ -5,7 +5,7 @@ import requests
 from core.config import settings
 from core.logger import get_logger, log_safe_error
 from services.instrument_service import compact_selected_instrument, normalize_underlying
-from services.candle_service import fetch_candle_data_for_record, _record_date_and_time
+from services.candle_service import fetch_candle_data_for_record, _record_date_and_time, current_ist
 from services.xmedge_signal_service import get_xmedge_signal_from_upstox
 
 logger = get_logger(__file__)
