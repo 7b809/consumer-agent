@@ -1237,15 +1237,17 @@ def persist_webhook_intake(request, payload, metadata, row, payload_format, idem
 
 
 def _xmedge_target_datetime(row, metadata):
-    """Use live mode today and a strict ST-time cutoff for earlier dates."""
+    """Always evaluate XM Edge at the webhook's original ST timestamp."""
     raw_date = metadata.get('date') or metadata.get('session_ymd') or row.get('date')
-    if raw_date is None: return None
+    if raw_date is None:
+        raise ValueError('Webhook date is missing for XM Edge timestamp cutoff')
     date_text = str(raw_date).strip()
     trading_date = datetime.strptime(date_text, '%Y%m%d').date() if len(date_text) == 8 and date_text.isdigit() else datetime.fromisoformat(date_text[:10]).date()
-    if trading_date >= current_ist().date(): return None
     st_time = str(row.get('st_time') or '').strip()
-    if not st_time: raise ValueError('Historical webhook is missing st_time cutoff')
-    if len(st_time.split(':')) == 2: st_time += ':00'
+    if not st_time:
+        raise ValueError('Webhook is missing st_time cutoff')
+    if len(st_time.split(':')) == 2:
+        st_time += ':00'
     return f'{trading_date.isoformat()} {st_time}'
 
 def calculate_xmedge_with_retries(row, metadata, request_id, max_attempts=3):
