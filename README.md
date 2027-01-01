@@ -236,7 +236,27 @@ HistoryV3Api().get_intra_day_candle_data(instrument_key, "minutes", "1")
 ```
 
 It matches the candle timestamp exactly against the webhook `date` and
-`st_time` in the Asia/Kolkata timezone. It never substitutes a nearest candle.
+`st_time` in the Asia/Kolkata timezone. It never substitutes a previous, nearest,
+or later candle. For today's live candle, processing waits until the requested
+minute has ended plus a configurable feed-publication grace period (default 10
+seconds). It then requests the exact timestamp and retries at a configurable
+interval (default 5 seconds) until the retry timeout (default 60 seconds).
+If the exact valid candle is still unavailable, the candle is marked
+`not_found`, and candle-dependent S1 and volume-profile calculations are skipped.
+Historical backfill checks the exact timestamp without the live wait/retry window.
+
+Configure these values in the application environment:
+
+```env
+CANDLE_COMPLETION_GRACE_SECONDS=10
+CANDLE_FETCH_RETRY_INTERVAL_SECONDS=5
+CANDLE_FETCH_RETRY_TIMEOUT_SECONDS=60
+```
+
+For example, a required 12:10:00 IST candle is first requested at 12:11:10 IST.
+The selected option, opposite option, and NIFTY 50 market-analysis instruments
+all use this same exact-candle completion and retry policy.
+
 When an exact valid OHLC candle is found, the record stores:
 
 - `candle_status`: `success`, `not_found`, `error`, or `skipped`
