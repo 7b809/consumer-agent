@@ -1148,12 +1148,27 @@
       head.appendChild(node('div','market-card-symbol',value(data.trading_symbol || data.instrument_key)));
       card.appendChild(head);
       var body = node('div','market-card-content');
-      var identity = section(body,'Instrument & candle','bi-clock-history');
+      var identity = section(body,'Instrument','bi-cpu');
       kv(identity, [
         ['Instrument key',data.instrument_key], ['Candle status',data.candle_status],
-        ['Candle match',data.candle_match_type], ['OHLC',data.candle_data],
-        ['Requested time',data.requested_candle_timestamp], ['Selected time',data.selected_candle_timestamp || data.candle_timestamp]
+        ['Candle match',data.candle_match_type]
       ]);
+      var candle = section(body,'1-minute candle OHLC','bi-clock-history');
+      var candleTime = data.selected_candle_timestamp || data.candle_timestamp;
+      kv(candle, [
+        ['Candle time (IST)',candleTime],
+        ['Requested time (IST)',data.requested_candle_timestamp]
+      ]);
+      var ohlc = data.ohlc || {};
+      var candleMetrics = node('div','market-metric-grid');
+      candleMetrics.appendChild(metric('Open',ohlc.open));
+      candleMetrics.appendChild(metric('High',ohlc.high));
+      candleMetrics.appendChild(metric('Low',ohlc.low));
+      candleMetrics.appendChild(metric('Close',ohlc.close));
+      candle.appendChild(candleMetrics);
+      if (!data.ohlc && data.candle_data) {
+        kv(candle,[['OHLC',data.candle_data]]);
+      }
       var vp = data.volume_profile || {};
       var profile = section(body,'Volume profile','bi-bar-chart-line');
       var metrics = node('div','market-metric-grid');
