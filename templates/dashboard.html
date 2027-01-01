@@ -604,6 +604,50 @@
     .tv-dashboard .toolbar-count { margin-left: 0; }
     .tv-dashboard .copy-all-btn { width: 100%; justify-content: center; }
   }
+
+  /* Three-instrument market analysis modal */
+  .tv-dashboard .market-open-btn {
+    display:inline-flex; align-items:center; gap:.45rem; padding:.42rem .68rem;
+    border:1px solid #bfdbfe; border-radius:9px; background:#eff6ff; color:#1d4ed8;
+    font-size:.76rem; font-weight:700; cursor:pointer; white-space:nowrap;
+  }
+  .tv-dashboard .market-open-btn:hover { background:#dbeafe; }
+  .tv-dashboard .market-status { padding:.15rem .42rem; border-radius:999px; font-size:.64rem; text-transform:uppercase; background:#fff; border:1px solid #dbeafe; }
+  .tv-dashboard .market-status-success { color:#047857; border-color:#a7f3d0; }
+  .tv-dashboard .market-status-partial { color:#a16207; border-color:#fde68a; }
+  .market-modal-backdrop { position:fixed; inset:0; z-index:1080; display:none; align-items:center; justify-content:center; padding:2vh 2vw; background:rgba(15,23,42,.66); }
+  .market-modal-backdrop.is-open { display:flex; }
+  .market-modal { width:min(1180px,96vw); max-height:96vh; overflow:auto; background:#f8fafc; border:1px solid #cbd5e1; border-radius:18px; box-shadow:0 24px 80px rgba(0,0,0,.3); }
+  .market-modal-head { position:sticky; top:0; z-index:3; display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:1rem 1.25rem; color:#f8fafc; background:#0f172a; }
+  .market-modal-title { margin:0; font-size:1.05rem; font-weight:750; }
+  .market-modal-sub { color:#cbd5e1; font-size:.75rem; margin-top:.2rem; }
+  .market-modal-close { border:1px solid #475569; border-radius:9px; color:#f8fafc; background:#1e293b; padding:.4rem .65rem; }
+  .market-modal-body { padding:1rem; }
+  .market-instrument-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.85rem; }
+  .market-instrument-card { min-width:0; background:#fff; border:1px solid #e2e8f0; border-radius:14px; overflow:hidden; box-shadow:0 5px 18px rgba(15,23,42,.05); }
+  .market-card-head { padding:.85rem 1rem; background:#f1f5f9; border-bottom:1px solid #e2e8f0; }
+  .market-card-title { font-weight:750; color:#0f172a; font-size:.9rem; }
+  .market-card-symbol { color:#475569; font-size:.72rem; overflow-wrap:anywhere; margin-top:.2rem; }
+  .market-card-content { padding:.85rem 1rem; }
+  .market-section { margin-bottom:.85rem; }
+  .market-section:last-child { margin-bottom:0; }
+  .market-section-title { display:flex; align-items:center; gap:.4rem; font-size:.7rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:#64748b; margin-bottom:.45rem; }
+  .market-metric-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.4rem; }
+  .market-metric { min-width:0; padding:.5rem; border:1px solid #e2e8f0; border-radius:9px; background:#f8fafc; }
+  .market-metric-label { color:#64748b; font-size:.62rem; font-weight:700; text-transform:uppercase; }
+  .market-metric-value { color:#0f172a; font-size:.88rem; font-weight:800; overflow-wrap:anywhere; margin-top:.12rem; }
+  .market-kv { display:grid; grid-template-columns: minmax(90px,.7fr) minmax(0,1.3fr); gap:.3rem .5rem; font-size:.72rem; }
+  .market-kv span:nth-child(odd) { color:#64748b; }
+  .market-kv span:nth-child(even) { color:#1e293b; font-weight:600; overflow-wrap:anywhere; }
+  .market-signal { padding:.65rem; border-radius:10px; border:1px solid #e2e8f0; background:#f8fafc; }
+  .market-signal-name { font-size:1rem; font-weight:850; color:#0f172a; }
+  .market-signal-meta { font-size:.7rem; color:#475569; margin-top:.2rem; }
+  .market-raw { margin-top:.8rem; }
+  .market-raw summary { cursor:pointer; font-size:.72rem; font-weight:700; color:#1d4ed8; }
+  .market-raw pre { max-height:260px; overflow:auto; padding:.75rem; border-radius:9px; background:#0f172a; color:#cbd5e1; font-size:.68rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .market-empty { color:#94a3b8; font-size:.72rem; }
+  @media(max-width:900px) { .market-instrument-grid { grid-template-columns:1fr; } .market-modal { width:98vw; } }
+
 </style>
 
 <div class="tv-dashboard">
@@ -1004,37 +1048,15 @@
 
             <td>
               {% if item.get('market_analysis') %}
-              <details class="payload-details mb-2">
-                <summary><i class="bi bi-chevron-right chev"></i><i class="bi bi-graph-up-arrow"></i> Market analysis · {{ item.get('market_analysis', {}).get('status', 'pending') }}</summary>
-                <div class="mt-2">
-                  <div class="small text-muted mb-2">Requested ST: {{ item.get('market_analysis', {}).get('requested_timestamp') or item.get('st_time') or '—' }}</div>
-                  {% set analysis_instruments = item.get('market_analysis', {}).get('instruments', {}) %}
-                  {% for instrument_key, instrument_label in [('selected_option', 'Selected option'), ('opposite_option', 'Opposite option'), ('underlying_index', 'NIFTY 50')] %}
-                    {% set instrument = analysis_instruments.get(instrument_key, {}) %}
-                    <details class="payload-details mb-2">
-                      <summary><i class="bi bi-chevron-right chev"></i>{{ instrument_label }} · {{ instrument.get('trading_symbol') or instrument.get('instrument_key') or 'Not available' }} · {{ instrument.get('status', 'pending') }}</summary>
-                      <div class="payload-wrap">
-                        <div class="small mb-1"><strong>Instrument key:</strong> {{ instrument.get('instrument_key') or '—' }}</div>
-                        <div class="small mb-1"><strong>Candle:</strong> {{ instrument.get('candle_data') or '—' }} · <strong>Status:</strong> {{ instrument.get('candle_status') or '—' }}</div>
-                        <div class="small mb-1"><strong>Requested:</strong> {{ instrument.get('requested_candle_timestamp') or '—' }} · <strong>Selected:</strong> {{ instrument.get('selected_candle_timestamp') or instrument.get('candle_timestamp') or '—' }}</div>
-                        {% set profile = instrument.get('volume_profile', {}) %}
-                        <div class="small mb-1"><strong>Volume Profile:</strong>
-                          POC {{ profile.get('poc', '—') }} · VAH {{ profile.get('vah', '—') }} · VAL {{ profile.get('val', '—') }}
-                          · Bars {{ profile.get('bars_used', '—') }} · End {{ profile.get('actual_end_timestamp') or profile.get('end_timestamp') or '—' }}
-                        </div>
-                        {% set signal = instrument.get('xmedge_signal', {}) %}
-                        <div class="small mb-1"><strong>XM-TradeEdgePro:</strong> {{ signal.get('signal_type') or signal.get('status') or '—' }}
-                          · Side {{ signal.get('side') or '—' }} · Timestamp {{ signal.get('timestamp_ist') or signal.get('timestamp') or '—' }}
-                        </div>
-                        <details class="payload-details">
-                          <summary><i class="bi bi-chevron-right chev"></i> Full candle / profile / XM details</summary>
-                          <div class="payload-wrap"><pre class="payload">{{ instrument | tojson(indent=2) }}</pre></div>
-                        </details>
-                      </div>
-                    </details>
-                  {% endfor %}
-                </div>
-              </details>
+                {% set market = item.get('market_analysis') %}
+                <button type="button" class="market-open-btn" data-market-open aria-label="Open three-instrument market analysis">
+                  <i class="bi bi-layout-text-window-reverse"></i>
+                  Market analysis
+                  <span class="market-status market-status-{{ market.get('status', 'pending') }}">{{ market.get('status', 'pending') }}</span>
+                </button>
+                <script type="application/json" class="market-analysis-json">{{ market | tojson }}</script>
+              {% else %}
+                <span class="cell-muted small">Market analysis unavailable</span>
               {% endif %}
               {% if item.get('parse_status') == 'valid_json' and item.get('dashboard_json') %}
               <details class="payload-details">
@@ -1085,7 +1107,121 @@
   </section>
 </div>
 
+<div class="market-modal-backdrop" id="marketAnalysisModal" role="dialog" aria-modal="true" aria-labelledby="marketModalTitle">
+  <section class="market-modal">
+    <header class="market-modal-head">
+      <div><h2 class="market-modal-title" id="marketModalTitle">Three-instrument market analysis</h2><div class="market-modal-sub" id="marketModalSubtitle"></div></div>
+      <button type="button" class="market-modal-close" data-market-close><i class="bi bi-x-lg"></i> Close</button>
+    </header>
+    <div class="market-modal-body"><div class="market-instrument-grid" id="marketInstrumentGrid"></div></div>
+  </section>
+</div>
+
 <script>
+
+  /* Market analysis modal: render structured instrument cards from MongoDB snapshot. */
+  (function () {
+    var root = document.querySelector('.tv-dashboard');
+    var modal = document.getElementById('marketAnalysisModal');
+    var grid = document.getElementById('marketInstrumentGrid');
+    if (!root || !modal || !grid) return;
+    var labels = [
+      ['selected_option', 'Selected option'],
+      ['opposite_option', 'Opposite option'],
+      ['underlying_index', 'NIFTY 50']
+    ];
+    function value(v) { return v === null || v === undefined || v === '' ? '—' : String(v); }
+    function node(tag, cls, txt) {
+      var el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (txt !== undefined) el.textContent = txt;
+      return el;
+    }
+    function metric(label, val) {
+      var box = node('div','market-metric');
+      box.appendChild(node('div','market-metric-label',label));
+      box.appendChild(node('div','market-metric-value',value(val)));
+      return box;
+    }
+    function kv(parent, entries) {
+      var wrap = node('div','market-kv');
+      entries.forEach(function (pair) {
+        wrap.appendChild(node('span','',pair[0]));
+        wrap.appendChild(node('span','',value(pair[1])));
+      });
+      parent.appendChild(wrap);
+    }
+    function section(parent, title, icon) {
+      var s = node('section','market-section');
+      var h = node('div','market-section-title');
+      h.appendChild(node('i','bi ' + icon));
+      h.appendChild(document.createTextNode(title));
+      s.appendChild(h); parent.appendChild(s); return s;
+    }
+    function renderCard(label, data) {
+      data = data || {};
+      var card = node('article','market-instrument-card');
+      var head = node('header','market-card-head');
+      head.appendChild(node('div','market-card-title',label + ' · ' + value(data.status)));
+      head.appendChild(node('div','market-card-symbol',value(data.trading_symbol || data.instrument_key)));
+      card.appendChild(head);
+      var body = node('div','market-card-content');
+      var identity = section(body,'Instrument & candle','bi-clock-history');
+      kv(identity, [
+        ['Instrument key',data.instrument_key], ['Candle status',data.candle_status],
+        ['Candle match',data.candle_match_type], ['OHLC',data.candle_data],
+        ['Requested time',data.requested_candle_timestamp], ['Selected time',data.selected_candle_timestamp || data.candle_timestamp]
+      ]);
+      var vp = data.volume_profile || {};
+      var profile = section(body,'Volume profile','bi-bar-chart-line');
+      var metrics = node('div','market-metric-grid');
+      metrics.appendChild(metric('POC',vp.poc)); metrics.appendChild(metric('VAH',vp.vah)); metrics.appendChild(metric('VAL',vp.val));
+      profile.appendChild(metrics);
+      kv(profile, [
+        ['Status',vp.status], ['Bars used',vp.bars_used], ['Total volume',vp.total_volume],
+        ['Buy volume',vp.buy_volume], ['Sell volume',vp.sell_volume], ['Delta',vp.delta],
+        ['Profile source',vp.calculation_source], ['Profile end',vp.actual_end_timestamp || vp.end_timestamp]
+      ]);
+      var xe = data.xmedge_signal || {};
+      var signal = section(body,'XM-TradeEdgePro','bi-activity');
+      var signalBox = node('div','market-signal');
+      signalBox.appendChild(node('div','market-signal-name',value(xe.signal_type || xe.status || 'No signal')));
+      signalBox.appendChild(node('div','market-signal-meta','Side: ' + value(xe.side) + ' · Time: ' + value(xe.timestamp_ist || xe.timestamp)));
+      signal.appendChild(signalBox);
+      kv(signal, [
+        ['Entry',xe.entry], ['Stop loss',xe.stoploss], ['TP1',xe.tp1], ['TP2',xe.tp2],
+        ['TP3',xe.tp3], ['Trend',xe.trend_state], ['RSI',xe.rsi]
+      ]);
+      if (data.error_message || data.error_type) {
+        var err = section(body,'Processing details','bi-exclamation-triangle');
+        kv(err,[['Error',data.error_message || data.error_type]]);
+      }
+      var raw = node('details','market-raw');
+      raw.appendChild(node('summary','', 'View complete instrument JSON'));
+      raw.appendChild(node('pre','',JSON.stringify(data,null,2)));
+      body.appendChild(raw);
+      card.appendChild(body);
+      return card;
+    }
+    function close() { modal.classList.remove('is-open'); document.body.style.overflow=''; }
+    root.addEventListener('click',function(ev) {
+      var btn = ev.target.closest('[data-market-open]');
+      if (!btn) return;
+      var row = btn.closest('tr');
+      var source = row && row.querySelector('.market-analysis-json');
+      if (!source) return;
+      var payload;
+      try { payload = JSON.parse(source.textContent); } catch (e) { return; }
+      grid.replaceChildren();
+      labels.forEach(function(pair) { grid.appendChild(renderCard(pair[1],(payload.instruments || {})[pair[0]] || {})); });
+      document.getElementById('marketModalSubtitle').textContent =
+        'Status: ' + value(payload.status) + ' · ST time: ' + value(payload.requested_timestamp || payload.requested_st_time);
+      modal.classList.add('is-open'); document.body.style.overflow='hidden';
+    });
+    modal.addEventListener('click',function(ev) { if (ev.target === modal || ev.target.closest('[data-market-close]')) close(); });
+    document.addEventListener('keydown',function(ev) { if (ev.key === 'Escape' && modal.classList.contains('is-open')) close(); });
+  })();
+
   /* ---------------------------------------------------------------
      Sorting + validity filtering (unchanged behaviour)
   --------------------------------------------------------------- */
