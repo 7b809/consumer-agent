@@ -26,7 +26,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.config import settings
-from main import calculate_xmedge_with_retries, daily_webhook_collection
+from main import build_market_analysis, calculate_xmedge_with_retries, daily_webhook_collection
 
 logger = logging.getLogger("backfill_xmedge_signals")
 
@@ -89,6 +89,26 @@ def _persist_signal(collection, document_id, request_id, signal, has_raw, has_se
     return result.modified_count > 0
 
 
+def _persist_market_analysis(collection, document_id, request_id, analysis, has_raw, has_search):
+    """Idempotently update the existing webhook entries without appending records."""
+    fields = {}
+    filters = []
+    if has_raw:
+        fields["raw_requests.$[raw].market_analysis"] = analysis
+        filters.append({"raw.request_id": request_id})
+    if has_search:
+        fields["instrument_searches.$[search].market_analysis"] = analysis
+        filters.append({"search.request_id": request_id})
+    if not fields:
+        return False
+    result = collection.update_one(
+        {"_id": document_id},
+        {"$set": fields},
+        array_filters=filters,
+    )
+    return result.modified_count > 0
+
+
 def _build_date_query(start_date: str | None, end_date: str | None) -> dict:
     """Build an inclusive filter for ISO YYYY-MM-DD daily document dates."""
     if start_date:
@@ -127,7 +147,7 @@ def run_backfill(
         "skipped_existing": 0,
         "skipped_missing_instrument": 0,
         "failed": 0,
-        "updated": 0,
+        "updated": 0,\n        "market_analysis_calculated": 0,
     }
 
     date_query = _build_date_query(start_date, end_date)
@@ -170,7 +190,10 @@ def run_backfill(
             totals["records_seen"] += 1
 
             current_signal = raw.get("xmedge_signal") or search.get("xmedge_signal")
-            if _already_processed(current_signal, retry_errors):
+            existing_analysis = raw.get("market_analysis") or search.get("market_analysis")
+            signal_done = _already_processed(current_signal, retry_errors)
+            analysis_done = isinstance(existing_analysis, dict) and existing_analysis.get("status") == "success"
+            if signal_done and analysis_done:
                 totals["skipped_existing"] += 1
                 continue
 
@@ -189,31 +212,27 @@ def run_backfill(
                 continue
 
             try:
-                signal = calculate_xmedge_with_retries(
-                    row=row,
-                    metadata=metadata,
-                    request_id=str(request_id),
-                    max_attempts=3,
-                )
-                if not isinstance(signal, dict):
-                    signal = {
-                        "status": "error",
-                        "error_type": "invalid_calculation_result",
-                        "instrument_key": instrument_key,
-                    }
-                updated = _persist_signal(
-                    collection=collection,
-                    document_id=document_id,
-                    request_id=request_id,
-                    signal=signal,
-                    has_raw=request_id in raw_by_id,
-                    has_search=request_id in search_by_id,
-                )
-                totals["calculated"] += 1
+                has_raw = request_id in raw_by_id
+                has_search = request_id in search_by_id
+                updated = False
+                if not signal_done:
+                    signal = calculate_xmedge_with_retries(
+                        row=row, metadata=metadata, request_id=str(request_id), max_attempts=3,
+                    )
+                    if not isinstance(signal, dict):
+                        signal = {"status": "error", "error_type": "invalid_calculation_result", "instrument_key": instrument_key}
+                    updated = _persist_signal(collection, document_id, request_id, signal, has_raw, has_search) or updated
+                    totals["calculated"] += 1
+                    if signal.get("status") == "error":
+                        totals["failed"] += 1
+                if not analysis_done:
+                    analysis = build_market_analysis(row, metadata, str(request_id), historical=True)
+                    updated = _persist_market_analysis(collection, document_id, request_id, analysis, has_raw, has_search) or updated
+                    totals["market_analysis_calculated"] = totals.get("market_analysis_calculated", 0) + 1
+                    if analysis.get("status") != "success":
+                        totals["failed"] += 1
                 if updated:
                     totals["updated"] += 1
-                if signal.get("status") == "error":
-                    totals["failed"] += 1
                 logger.info(
                     "Backfill record document=%s request_id=%s status=%s signal=%s",
                     document_id,
@@ -253,7 +272,7 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc) if "time data" not in str(exc) else "Dates must use YYYY-MM-DD format.")
     logger.info(
-        "Starting XM Edge backfill mode=%s database=%s collection=%s retry_errors=%s date_range=%s..%s",
+        "Starting XM Edge + market analysis backfill mode=%s database=%s collection=%s retry_errors=%s date_range=%s..%s",
         "dry-run" if dry_run else "apply",
         settings.MONGO_DB_NAME,
         settings.MONGO_WEBHOOK_COLLECTION,
@@ -270,7 +289,7 @@ def main() -> int:
         end_date=args.end_date,
     )
     totals["elapsed_seconds"] = round(time.monotonic() - started, 2)
-    logger.info("XM Edge backfill summary: %s", totals)
+    logger.info("XM Edge + market analysis backfill summary: %s", totals)
     print(totals)
     return 1 if totals["failed"] else 0
 
