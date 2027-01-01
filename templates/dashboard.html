@@ -819,6 +819,7 @@
             <th scope="col">ST Time</th>
             <th scope="col">{{ p1_column_label or 'P1 (1-25) [ADV]' }}</th>
             <th scope="col">Calc Strike</th>
+            <th scope="col">Market analysis</th>
             <th scope="col">Option Ticker</th>
             <th scope="col">Upstox Trading Symbol</th>
             <th scope="col">Instrument Key</th>
@@ -838,7 +839,6 @@
             <th scope="col">Order Tag</th>
             <th scope="col">Order HTTP</th>
             <th scope="col">Order Response</th>
-            <th scope="col">Payload JSON</th>
           </tr>
         </thead>
         <tbody>
@@ -884,6 +884,19 @@
             </td>
 
             <td class="cell-strong cell-mono">{{ item.get('calc_strike') or '—' }}</td>
+            <td>
+              {% if item.get('market_analysis') %}
+                {% set market = item.get('market_analysis') %}
+                <button type="button" class="market-open-btn" data-market-open aria-label="Open three-instrument market analysis">
+                  <i class="bi bi-layout-text-window-reverse"></i>
+                  Market analysis
+                  <span class="market-status market-status-{{ market.get('status', 'pending') }}">{{ market.get('status', 'pending') }}</span>
+                </button>
+                <script type="application/json" class="market-analysis-json">{{ market | tojson }}</script>
+              {% else %}
+                <span class="cell-muted small">Market analysis unavailable</span>
+              {% endif %}
+            </td>
 
             <td class="cell-mono">
               {{ item.get('calc_option_ticker') or '—' }}
@@ -1046,42 +1059,11 @@
               {% endif %}
             </td>
 
-            <td>
-              {% if item.get('market_analysis') %}
-                {% set market = item.get('market_analysis') %}
-                <button type="button" class="market-open-btn" data-market-open aria-label="Open three-instrument market analysis">
-                  <i class="bi bi-layout-text-window-reverse"></i>
-                  Market analysis
-                  <span class="market-status market-status-{{ market.get('status', 'pending') }}">{{ market.get('status', 'pending') }}</span>
-                </button>
-                <script type="application/json" class="market-analysis-json">{{ market | tojson }}</script>
-              {% else %}
-                <span class="cell-muted small">Market analysis unavailable</span>
-              {% endif %}
-              {% if item.get('parse_status') == 'valid_json' and item.get('dashboard_json') %}
-              <details class="payload-details">
-                <summary>
-                  <i class="bi bi-chevron-right chev"></i>
-                  <i class="bi bi-braces"></i> View JSON
-                </summary>
-                <div class="payload-wrap">
-                  <button class="copy-btn" type="button" data-copy>
-                    <i class="bi bi-clipboard"></i> Copy
-                  </button>
-                  <pre class="payload">{{ item.get('dashboard_json') }}</pre>
-                </div>
-              </details>
-              {% else %}
-                <span class="badge-soft badge-neutral">
-                  <i class="bi bi-slash-circle"></i> No valid JSON row
-                </span>
-              {% endif %}
-            </td>
           </tr>
           {% endfor %}
 
           <tr id="tvFilterEmptyRow" hidden>
-            <td class="filter-empty-cell" colspan="25">
+            <td class="filter-empty-cell" colspan="24">
               <i class="bi bi-funnel"></i>
               No signal rows match the current filter.
             </td>
