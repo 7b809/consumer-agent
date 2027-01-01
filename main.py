@@ -125,6 +125,7 @@ def compact_selected_instrument(instrument):
         "strike_price",
         "lot_size",
         "underlying_key",
+        "underlying_symbol",
     )
     return {field: instrument[field] for field in allowed_fields if field in instrument}
 
