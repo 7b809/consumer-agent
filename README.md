@@ -302,3 +302,51 @@ The script migrates legacy nested instrument search results to root-level fields
 adds historical candle fields, and removes only the legacy
 `instrument_search` wrapper. All other webhook fields and daily document data
 are preserved.
+
+## Three-instrument market analysis
+
+Every successfully resolved webhook now stores a root-level `market_analysis`
+snapshot evaluated at the webhook's original `st_time`. The snapshot includes:
+
+- `selected_option`: the resolved CE or PE option from the webhook.
+- `opposite_option`: the same underlying, expiry and strike with the opposite CE/PE side.
+- `underlying_index`: `NSE_INDEX|Nifty 50` (NIFTY 50).
+
+Each instrument stores its Upstox instrument key and trading symbol, candle OHLC
+and requested/selected timestamps, candle match status, fixed-range Volume
+Profile (POC, VAH, VAL and calculation details), and an independent
+XM-TradeEdgePro signal with its signal timestamp. All three use the same
+calculation settings: XM Edge 21-day lookback with 7-day batches, and Volume
+Profile 100 bars, 24 rows, 70% value area. The existing TradingView `xm_signal`
+and Sandbox order fields remain separate and unchanged.
+
+The dashboard provides expandable Market Analysis details for each of the
+three instruments, including candle, Volume Profile and XM-TradeEdgePro data.
+
+### Historical market analysis backfill
+
+The existing resumable `scripts/backfill_xmedge_signals.py` script also
+backfills the three-instrument `market_analysis` object for historical webhook
+records. It uses each record's original date and ST time, updates existing
+array entries in place, and does not append duplicate records.
+
+Dry-run (default; no database writes):
+
+```bash
+python -m scripts.backfill_xmedge_signals --start-date 2026-12-30 --end-date 2027-01-01
+```
+
+Apply:
+
+```bash
+python -m scripts.backfill_xmedge_signals --apply --start-date 2026-12-30 --end-date 2027-01-01
+```
+
+Retry previously failed calculations:
+
+```bash
+python -m scripts.backfill_xmedge_signals --apply --retry-errors --start-date 2026-12-30 --end-date 2027-01-01
+```
+
+The script is resumable: successful XM Edge and market-analysis results are
+skipped on subsequent runs, while missing or failed analysis can be retried.
