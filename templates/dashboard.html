@@ -621,7 +621,10 @@
   .market-modal-head { position:sticky; top:0; z-index:3; display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:1rem 1.25rem; color:#f8fafc; background:#0f172a; }
   .market-modal-title { margin:0; font-size:1.05rem; font-weight:750; }
   .market-modal-sub { color:#cbd5e1; font-size:.75rem; margin-top:.2rem; }
-  .market-modal-close { border:1px solid #475569; border-radius:9px; color:#f8fafc; background:#1e293b; padding:.4rem .65rem; }
+  .market-modal-actions { display:flex; align-items:center; gap:.5rem; flex:0 0 auto; }
+  .market-modal-copy, .market-modal-close { border:1px solid #475569; border-radius:9px; color:#f8fafc; background:#1e293b; padding:.4rem .65rem; font-size:.76rem; font-weight:700; white-space:nowrap; }
+  .market-modal-copy:hover, .market-modal-close:hover { background:#334155; }
+  .market-modal-copy.is-copied { color:#a7f3d0; border-color:#059669; }
   .market-modal-body { padding:1rem; }
   .market-instrument-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.85rem; }
   .market-instrument-card { min-width:0; background:#fff; border:1px solid #e2e8f0; border-radius:14px; overflow:hidden; box-shadow:0 5px 18px rgba(15,23,42,.05); }
@@ -632,13 +635,14 @@
   .market-section { margin-bottom:.85rem; }
   .market-section:last-child { margin-bottom:0; }
   .market-section-title { display:flex; align-items:center; gap:.4rem; font-size:.7rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:#64748b; margin-bottom:.45rem; }
-  .market-metric-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.4rem; }
-  .market-metric { min-width:0; padding:.5rem; border:1px solid #e2e8f0; border-radius:9px; background:#f8fafc; }
+  .market-metric-grid { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(105px,1fr); grid-template-columns:none; gap:.4rem; overflow-x:auto; padding-bottom:.15rem; }
+  .market-metric { min-width:105px; padding:.5rem; border:1px solid #e2e8f0; border-radius:9px; background:#f8fafc; }
   .market-metric-label { color:#64748b; font-size:.62rem; font-weight:700; text-transform:uppercase; }
   .market-metric-value { color:#0f172a; font-size:.88rem; font-weight:800; overflow-wrap:anywhere; margin-top:.12rem; }
-  .market-kv { display:grid; grid-template-columns: minmax(90px,.7fr) minmax(0,1.3fr); gap:.3rem .5rem; font-size:.72rem; }
-  .market-kv span:nth-child(odd) { color:#64748b; }
-  .market-kv span:nth-child(even) { color:#1e293b; font-weight:600; overflow-wrap:anywhere; }
+  .market-kv { display:flex; flex-wrap:nowrap; gap:.4rem; overflow-x:auto; padding-bottom:.15rem; font-size:.72rem; }
+  .market-kv-item { display:flex; flex-direction:column; gap:.15rem; flex:0 0 auto; min-width:115px; max-width:240px; padding:.45rem .55rem; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; }
+  .market-kv-label { color:#64748b; font-size:.62rem; font-weight:700; text-transform:uppercase; white-space:nowrap; }
+  .market-kv-value { color:#1e293b; font-weight:650; overflow-wrap:anywhere; }
   .market-signal { padding:.65rem; border-radius:10px; border:1px solid #e2e8f0; background:#f8fafc; }
   .market-signal-name { font-size:1rem; font-weight:850; color:#0f172a; }
   .market-signal-meta { font-size:.7rem; color:#475569; margin-top:.2rem; }
@@ -1093,7 +1097,10 @@
   <section class="market-modal">
     <header class="market-modal-head">
       <div><h2 class="market-modal-title" id="marketModalTitle">Three-instrument market analysis</h2><div class="market-modal-sub" id="marketModalSubtitle"></div></div>
-      <button type="button" class="market-modal-close" data-market-close><i class="bi bi-x-lg"></i> Close</button>
+      <div class="market-modal-actions">
+        <button type="button" class="market-modal-copy" data-market-copy><i class="bi bi-clipboard"></i> Copy all data</button>
+        <button type="button" class="market-modal-close" data-market-close><i class="bi bi-x-lg"></i> Close</button>
+      </div>
     </header>
     <div class="market-modal-body"><div class="market-instrument-grid" id="marketInstrumentGrid"></div></div>
   </section>
@@ -1128,8 +1135,10 @@
     function kv(parent, entries) {
       var wrap = node('div','market-kv');
       entries.forEach(function (pair) {
-        wrap.appendChild(node('span','',pair[0]));
-        wrap.appendChild(node('span','',value(pair[1])));
+        var item = node('div','market-kv-item');
+        item.appendChild(node('div','market-kv-label',pair[0]));
+        item.appendChild(node('div','market-kv-value',value(pair[1])));
+        wrap.appendChild(item);
       });
       parent.appendChild(wrap);
     }
@@ -1195,7 +1204,35 @@
       card.appendChild(body);
       return card;
     }
+    var activeMarketPayload = null;
+    function copyMarketPayload() {
+      if (!activeMarketPayload) return;
+      var text = JSON.stringify(activeMarketPayload, null, 2);
+      var btn = modal.querySelector('[data-market-copy]');
+      function copied() {
+        if (!btn) return;
+        btn.classList.add('is-copied');
+        btn.innerHTML = '<i class="bi bi-check2"></i> Copied';
+        window.setTimeout(function () {
+          btn.classList.remove('is-copied');
+          btn.innerHTML = '<i class="bi bi-clipboard"></i> Copy all data';
+        }, 1500);
+      }
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.setAttribute('readonly','');
+        ta.style.position = 'fixed'; ta.style.left = '-9999px';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); copied(); } catch (e) { /* clipboard unavailable */ }
+        document.body.removeChild(ta);
+      }
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(copied).catch(fallback);
+      } else fallback();
+    }
     function close() { modal.classList.remove('is-open'); document.body.style.overflow=''; }
+    var copyButton = modal.querySelector('[data-market-copy]');
+    if (copyButton) copyButton.addEventListener('click', copyMarketPayload);
     root.addEventListener('click',function(ev) {
       var btn = ev.target.closest('[data-market-open]');
       if (!btn) return;
@@ -1204,6 +1241,7 @@
       if (!source) return;
       var payload;
       try { payload = JSON.parse(source.textContent); } catch (e) { return; }
+      activeMarketPayload = payload;
       grid.replaceChildren();
       labels.forEach(function(pair) { grid.appendChild(renderCard(pair[1],(payload.instruments || {})[pair[0]] || {})); });
       document.getElementById('marketModalSubtitle').textContent =
