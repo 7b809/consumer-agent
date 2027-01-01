@@ -1003,6 +1003,39 @@
             </td>
 
             <td>
+              {% if item.get('market_analysis') %}
+              <details class="payload-details mb-2">
+                <summary><i class="bi bi-chevron-right chev"></i><i class="bi bi-graph-up-arrow"></i> Market analysis · {{ item.get('market_analysis', {}).get('status', 'pending') }}</summary>
+                <div class="mt-2">
+                  <div class="small text-muted mb-2">Requested ST: {{ item.get('market_analysis', {}).get('requested_timestamp') or item.get('st_time') or '—' }}</div>
+                  {% set analysis_instruments = item.get('market_analysis', {}).get('instruments', {}) %}
+                  {% for instrument_key, instrument_label in [('selected_option', 'Selected option'), ('opposite_option', 'Opposite option'), ('underlying_index', 'NIFTY 50')] %}
+                    {% set instrument = analysis_instruments.get(instrument_key, {}) %}
+                    <details class="payload-details mb-2">
+                      <summary><i class="bi bi-chevron-right chev"></i>{{ instrument_label }} · {{ instrument.get('trading_symbol') or instrument.get('instrument_key') or 'Not available' }} · {{ instrument.get('status', 'pending') }}</summary>
+                      <div class="payload-wrap">
+                        <div class="small mb-1"><strong>Instrument key:</strong> {{ instrument.get('instrument_key') or '—' }}</div>
+                        <div class="small mb-1"><strong>Candle:</strong> {{ instrument.get('candle_data') or '—' }} · <strong>Status:</strong> {{ instrument.get('candle_status') or '—' }}</div>
+                        <div class="small mb-1"><strong>Requested:</strong> {{ instrument.get('requested_candle_timestamp') or '—' }} · <strong>Selected:</strong> {{ instrument.get('selected_candle_timestamp') or instrument.get('candle_timestamp') or '—' }}</div>
+                        {% set profile = instrument.get('volume_profile', {}) %}
+                        <div class="small mb-1"><strong>Volume Profile:</strong>
+                          POC {{ profile.get('poc', '—') }} · VAH {{ profile.get('vah', '—') }} · VAL {{ profile.get('val', '—') }}
+                          · Bars {{ profile.get('bars_used', '—') }} · End {{ profile.get('actual_end_timestamp') or profile.get('end_timestamp') or '—' }}
+                        </div>
+                        {% set signal = instrument.get('xmedge_signal', {}) %}
+                        <div class="small mb-1"><strong>XM-TradeEdgePro:</strong> {{ signal.get('signal_type') or signal.get('status') or '—' }}
+                          · Side {{ signal.get('side') or '—' }} · Timestamp {{ signal.get('timestamp_ist') or signal.get('timestamp') or '—' }}
+                        </div>
+                        <details class="payload-details">
+                          <summary><i class="bi bi-chevron-right chev"></i> Full candle / profile / XM details</summary>
+                          <div class="payload-wrap"><pre class="payload">{{ instrument | tojson(indent=2) }}</pre></div>
+                        </details>
+                      </div>
+                    </details>
+                  {% endfor %}
+                </div>
+              </details>
+              {% endif %}
               {% if item.get('parse_status') == 'valid_json' and item.get('dashboard_json') %}
               <details class="payload-details">
                 <summary>
