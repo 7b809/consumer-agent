@@ -1165,8 +1165,15 @@
       data = data || {};
       var card = node('article','market-instrument-card');
       var head = node('header','market-card-head');
-      head.appendChild(node('div','market-card-title',label + ' · ' + value(data.status)));
-      head.appendChild(node('div','market-card-symbol',value(data.trading_symbol || data.instrument_key)));
+      var headIcon = node('div','market-card-head-icon');
+      headIcon.appendChild(node('i','bi ' + (label === 'NIFTY 50' ? 'bi-graph-up-arrow' : (label === 'Opposite option' ? 'bi-arrow-left-right' : 'bi-lightning-charge-fill'))));
+      head.appendChild(headIcon);
+      var headText = node('div','');
+      var titleLine = node('div','market-card-title',label);
+      titleLine.appendChild(node('span','market-card-status',value(data.status)));
+      headText.appendChild(titleLine);
+      headText.appendChild(node('div','market-card-symbol',value(data.trading_symbol || data.instrument_key)));
+      head.appendChild(headText);
       card.appendChild(head);
       var body = node('div','market-card-content');
       var identity = section(body,'Instrument','bi-cpu');
