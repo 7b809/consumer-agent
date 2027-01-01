@@ -330,17 +330,6 @@ def _find_exact_candle(candles, target_ist):
     return None
 
 
-def _find_latest_prior_candle(candles, target_ist):
-    """Return the latest valid same-day candle strictly before target_ist."""
-    eligible = []
-    for candle in candles:
-        parsed = _parse_valid_candle(candle)
-        if not parsed:
-            continue
-        timestamp = parsed["timestamp"]
-        if timestamp.date() == target_ist.date() and timestamp < target_ist:
-            eligible.append(parsed)
-    return max(eligible, key=lambda item: item["timestamp"]) if eligible else None
 
 
 def _candle_diagnostic_summary(candles, target_ist):
